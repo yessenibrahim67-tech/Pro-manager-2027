@@ -125,13 +125,32 @@ fun EconomyDashboardSection(
                     StatPill(game.ffpStatus.label, ffpColor)
                 }
 
+                // Separate Transfer Budget & Wage Budget Banner (Unified €)
+                val trBud = com.example.data.engine.ValuationEngine.effectiveTransferBudget(game)
+                val wgBud = com.example.data.engine.ValuationEngine.effectiveWageBudget(game)
+                val wgUsed = com.example.data.engine.ValuationEngine.squadAnnualWageBill(game.myTeam.players)
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    EconKpi(
+                        label = "ميزانية الانتقالات",
+                        value = com.example.data.engine.ValuationEngine.formatEuro(trBud),
+                        color = ChampionGold,
+                        modifier = Modifier.weight(1f).testTag("econ_transfer_budget_kpi"),
+                    )
+                    EconKpi(
+                        label = "ميزانية الرواتب (سنوياً)",
+                        value = "${com.example.data.engine.ValuationEngine.formatEuro(wgUsed)} / ${com.example.data.engine.ValuationEngine.formatEuro(wgBud)}",
+                        color = BroadcastCyan,
+                        modifier = Modifier.weight(1f).testTag("econ_wage_budget_kpi"),
+                    )
+                }
+
                 // KPI Metrics Strip
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    EconKpi("السيولة", "${game.money}م", ChampionGold, Modifier.weight(1f))
-                    EconKpi("الديون", "${String.format("%.1f", totalDebt)}م", if (totalDebt > 0f) WarnAmber else PitchEmerald, Modifier.weight(1f))
+                    EconKpi("السيولة", com.example.data.engine.ValuationEngine.formatEuro(trBud), ChampionGold, Modifier.weight(1f))
+                    EconKpi("الديون", com.example.data.engine.ValuationEngine.formatEuroFloat(totalDebt), if (totalDebt > 0f) WarnAmber else PitchEmerald, Modifier.weight(1f))
                     EconKpi(
                         "صافي الموسم",
-                        "${if (totals.seasonNet >= 0) "+" else ""}${String.format("%.1f", totals.seasonNet)}م",
+                        "${if (totals.seasonNet >= 0) "+" else ""}${com.example.data.engine.ValuationEngine.formatEuroFloat(totals.seasonNet)}",
                         if (totals.seasonNet >= 0) PitchEmerald else AlertCrimson,
                         Modifier.weight(1f),
                     )
@@ -238,8 +257,8 @@ fun EconomyDashboardSection(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text("${d.lenderName} • متبقي ${String.format("%.1f", d.principalRemaining)}م (${d.annualInterestPct}%)", style = MaterialTheme.typography.labelLarge, color = Color.White)
-                                    Text("القسط: ${d.paymentPerSeason}م/موسم • متبقي ${d.remainingSeasons} موسم", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                                    Text("${d.lenderName} • متبقي ${com.example.data.engine.ValuationEngine.formatEuroFloat(d.principalRemaining)} (${d.annualInterestPct}%)", style = MaterialTheme.typography.labelLarge, color = Color.White)
+                                    Text("القسط: ${com.example.data.engine.ValuationEngine.formatEuroFloat(d.paymentPerSeason)}/موسم • متبقي ${d.remainingSeasons} موسم", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                                 }
                                 OutlinedButton(
                                     onClick = { onRepayDebtEarly(d.id) },
@@ -248,7 +267,7 @@ fun EconomyDashboardSection(
                                     colors = ButtonDefaults.outlinedButtonColors(contentColor = PitchEmerald),
                                     shape = RoundedCornerShape(8.dp),
                                     modifier = Modifier.height(48.dp).testTag("repay_debt_${d.id}"),
-                                ) { Text("سداد ($repayCost م)", fontSize = 11.sp) }
+                                ) { Text("سداد (${com.example.data.engine.ValuationEngine.formatEuroInt(repayCost)})", fontSize = 11.sp) }
                             }
                         }
                     }

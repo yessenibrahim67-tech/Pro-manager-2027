@@ -62,6 +62,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.data.engine.GameEngine
+import com.example.data.engine.ValuationEngine
 import com.example.data.model.BidDeadline
 import com.example.data.model.ClubBidTerms
 import com.example.data.model.DealType
@@ -268,7 +269,7 @@ fun TwoStageNegotiationDialog(
                                 }
 
                                 if (dealType == DealType.LOAN) {
-                                    NumericStepperRow("رسوم الإعارة", "$loanFee م", { loanFee = (loanFee - 1).coerceAtLeast(0) }, { loanFee = (loanFee + 1).coerceAtMost(maxFee) }, ChampionGold)
+                                    NumericStepperRow("رسوم الإعارة", ValuationEngine.formatEuroInt(loanFee), { loanFee = (loanFee - 1).coerceAtLeast(0) }, { loanFee = (loanFee + 1).coerceAtMost(maxFee) }, ChampionGold)
                                     SliderRow("نسبة تحملنا للراتب", "$loanWageSplit%", loanWageSplit.toFloat(), 0f..100f, BroadcastCyan) { loanWageSplit = (it / 5f).roundToInt() * 5 }
                                     SliderRow("الحد الأدنى للمشاركة", "$loanMinMins%", loanMinMins.toFloat(), 10f..90f, PitchEmerald) { loanMinMins = (it / 5f).roundToInt() * 5 }
 
@@ -292,7 +293,7 @@ fun TwoStageNegotiationDialog(
                                         }
                                     }
                                     if (loanBuyOption != LoanBuyOption.NONE) {
-                                        NumericStepperRow("قيمة خيار/إلزامية الشراء", "$loanBuyFee م", { loanBuyFee = (loanBuyFee - 1).coerceAtLeast(1) }, { loanBuyFee = (loanBuyFee + 1).coerceAtMost(maxFee * 2) }, ChampionGold)
+                                        NumericStepperRow("قيمة خيار/إلزامية الشراء", ValuationEngine.formatEuroInt(loanBuyFee), { loanBuyFee = (loanBuyFee - 1).coerceAtLeast(1) }, { loanBuyFee = (loanBuyFee + 1).coerceAtMost(maxFee * 2) }, ChampionGold)
                                     }
                                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                         Text("السماح ببند الاستدعاء للنادي الأصلي", style = MaterialTheme.typography.bodySmall, color = TextPrimary)
@@ -327,15 +328,15 @@ fun TwoStageNegotiationDialog(
                                                         verticalArrangement = Arrangement.Center,
                                                     ) {
                                                         Text("${GameEngine.shortName(ep.name)} (${ep.posCode})", fontSize = 11.sp, color = Color.White, maxLines = 1)
-                                                        Text("${ep.rating} • ~${GameEngine.playerPrice(ep)}م", fontSize = 9.sp, color = ChampionGold)
+                                                        Text("${ep.rating} • ~${ValuationEngine.formatEuro(GameEngine.playerPriceDouble(ep, game.leagueSlug, game.clubReputation))}", fontSize = 9.sp, color = ChampionGold)
                                                     }
                                                 }
                                             }
                                         }
                                     }
                                     NumericStepperRow(
-                                        label = "المبلغ المقدم (تقدير النادي: ~${session.askingPrice}م)",
-                                        valueLabel = "$upfrontFee م",
+                                        label = "المبلغ المقدم (تقدير النادي: ~${ValuationEngine.formatEuroInt(session.askingPrice)})",
+                                        valueLabel = ValuationEngine.formatEuroInt(upfrontFee),
                                         onMinus = { upfrontFee = (upfrontFee - 1).coerceAtLeast(0) },
                                         onPlus = { upfrontFee = (upfrontFee + 1).coerceAtMost(maxFee) },
                                         accent = ChampionGold,
@@ -348,10 +349,10 @@ fun TwoStageNegotiationDialog(
                                     )
                                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         Box(modifier = Modifier.weight(1f)) {
-                                            NumericStepperRow("أقساط ($installmentSeasons مواسم)", "$installmentsTotal م", { installmentsTotal = (installmentsTotal - 1).coerceAtLeast(0) }, { installmentsTotal = (installmentsTotal + 1).coerceAtMost(maxFee) }, BroadcastCyan)
+                                            NumericStepperRow("أقساط ($installmentSeasons مواسم)", ValuationEngine.formatEuroInt(installmentsTotal), { installmentsTotal = (installmentsTotal - 1).coerceAtLeast(0) }, { installmentsTotal = (installmentsTotal + 1).coerceAtMost(maxFee) }, BroadcastCyan)
                                         }
                                         Box(modifier = Modifier.weight(1f)) {
-                                            NumericStepperRow("مكافآت مشروطة", "$addOnAmount م", { addOnAmount = (addOnAmount - 1).coerceAtLeast(0) }, { addOnAmount = (addOnAmount + 1).coerceAtMost(40) }, PitchEmerald)
+                                            NumericStepperRow("مكافآت مشروطة", ValuationEngine.formatEuroInt(addOnAmount), { addOnAmount = (addOnAmount - 1).coerceAtLeast(0) }, { addOnAmount = (addOnAmount + 1).coerceAtMost(40) }, PitchEmerald)
                                         }
                                     }
                                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -359,7 +360,7 @@ fun TwoStageNegotiationDialog(
                                             NumericStepperRow("إعادة بيع للبائع", "$sellOnPct%", { sellOnPct = (sellOnPct - 5).coerceAtLeast(0) }, { sellOnPct = (sellOnPct + 5).coerceAtMost(40) }, WarnAmber)
                                         }
                                         Box(modifier = Modifier.weight(1f)) {
-                                            NumericStepperRow("بند إعادة شراء", if (buyBackClause == 0) "بدون" else "$buyBackClause م", { buyBackClause = (buyBackClause - 5).coerceAtLeast(0) }, { buyBackClause = (buyBackClause + 5).coerceAtMost(200) }, TextPrimary)
+                                            NumericStepperRow("بند إعادة شراء", if (buyBackClause == 0) "بدون" else ValuationEngine.formatEuroInt(buyBackClause), { buyBackClause = (buyBackClause - 5).coerceAtLeast(0) }, { buyBackClause = (buyBackClause + 5).coerceAtMost(200) }, TextPrimary)
                                         }
                                     }
                                     Text("مهلة رد النادي:", style = MaterialTheme.typography.labelLarge, color = TextSecondary)
@@ -431,21 +432,21 @@ fun TwoStageNegotiationDialog(
                                     Icon(Icons.Default.Person, contentDescription = null, tint = BroadcastCyan, modifier = Modifier.size(22.dp))
                                     Column {
                                         Text("الوكيل: ${session.agentPersona.name}", style = MaterialTheme.typography.titleSmall, color = Color.White)
-                                        Text("الأسلوب: ${session.agentPersona.style.label} • تقدير الراتب: ~${String.format("%.1f", session.estimatedWage)}م", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                                        Text("الأسلوب: ${session.agentPersona.style.label} • تقدير الراتب: ~${ValuationEngine.formatWageEuroFloat(session.estimatedWage)}", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                                     }
                                 }
 
-                                NumericStepperRow("الراتب السنوي", "${String.format("%.1f", wage)} م", { wage = ((wage - 0.1f).coerceAtLeast(0.1f) * 10).roundToInt() / 10f }, { wage = ((wage + 0.1f).coerceAtMost(12.0f) * 10).roundToInt() / 10f }, BroadcastCyan)
+                                NumericStepperRow("الراتب السنوي", ValuationEngine.formatWageEuroFloat(wage), { wage = ((wage - 0.1f).coerceAtLeast(0.1f) * 10).roundToInt() / 10f }, { wage = ((wage + 0.1f).coerceAtMost(12.0f) * 10).roundToInt() / 10f }, BroadcastCyan)
                                 NumericStepperRow("مدة العقد", "$years سنين", { years = (years - 1).coerceAtLeast(1) }, { years = (years + 1).coerceAtMost(5) }, PitchEmerald)
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Box(modifier = Modifier.weight(1f)) {
-                                        NumericStepperRow("مكافأة توقيع", "${String.format("%.1f", signingBonus)} م", { signingBonus = ((signingBonus - 0.2f).coerceAtLeast(0f) * 10).roundToInt() / 10f }, { signingBonus = ((signingBonus + 0.2f).coerceAtMost(15f) * 10).roundToInt() / 10f }, ChampionGold)
+                                        NumericStepperRow("مكافأة توقيع", ValuationEngine.formatEuroFloat(signingBonus), { signingBonus = ((signingBonus - 0.2f).coerceAtLeast(0f) * 10).roundToInt() / 10f }, { signingBonus = ((signingBonus + 0.2f).coerceAtMost(15f) * 10).roundToInt() / 10f }, ChampionGold)
                                     }
                                     Box(modifier = Modifier.weight(1f)) {
-                                        NumericStepperRow("عمولة الوكيل", "${String.format("%.1f", agentFee)} م", { agentFee = ((agentFee - 0.1f).coerceAtLeast(0f) * 10).roundToInt() / 10f }, { agentFee = ((agentFee + 0.1f).coerceAtMost(8f) * 10).roundToInt() / 10f }, WarnAmber)
+                                        NumericStepperRow("عمولة الوكيل", ValuationEngine.formatEuroFloat(agentFee), { agentFee = ((agentFee - 0.1f).coerceAtLeast(0f) * 10).roundToInt() / 10f }, { agentFee = ((agentFee + 0.1f).coerceAtMost(8f) * 10).roundToInt() / 10f }, WarnAmber)
                                     }
                                 }
-                                NumericStepperRow("الشرط الجزائي", if (releaseClause == 0) "بدون" else "$releaseClause م", { releaseClause = (releaseClause - 5).coerceAtLeast(0) }, { releaseClause = (releaseClause + 5).coerceAtMost(250) }, TextPrimary)
+                                NumericStepperRow("الشرط الجزائي", if (releaseClause == 0) "بدون" else ValuationEngine.formatEuroInt(releaseClause), { releaseClause = (releaseClause - 5).coerceAtLeast(0) }, { releaseClause = (releaseClause + 5).coerceAtMost(250) }, TextPrimary)
 
                                 Text("الدور داخل الفريق:", style = MaterialTheme.typography.labelLarge, color = TextSecondary)
                                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -619,7 +620,7 @@ fun TwoStageNegotiationDialog(
                             ) {
                                 Text(
                                     text = if (ct.dealType == DealType.LOAN) "قبول عرض الإعارة المضاد"
-                                    else "قبول المضاد (${ct.upfrontFee}م + ${ct.installmentsTotal}م)",
+                                    else "قبول المضاد (${ValuationEngine.formatEuroInt(ct.upfrontFee)} + ${ValuationEngine.formatEuroInt(ct.installmentsTotal)})",
                                     fontSize = 11.sp,
                                     maxLines = 1,
                                 )
@@ -634,7 +635,7 @@ fun TwoStageNegotiationDialog(
                                 shape = RoundedCornerShape(10.dp),
                                 modifier = Modifier.fillMaxWidth().height(48.dp).testTag("accept_player_counter_btn"),
                             ) {
-                                Text("قبول طلبات الوكيل (${String.format("%.1f", pc.wage)}م)", fontSize = 11.sp, maxLines = 1)
+                                Text("قبول طلبات الوكيل (${ValuationEngine.formatWageEuroFloat(pc.wage)})", fontSize = 11.sp, maxLines = 1)
                             }
                         }
 

@@ -62,7 +62,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.material.icons.filled.CompareArrows
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Save
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.text.style.TextAlign
 import com.example.data.engine.TransferEngine
+import com.example.data.engine.ValuationEngine
+import com.example.data.engine.WorldCatalog
 import com.example.data.model.DataSourceTag
 import com.example.data.model.DeepMarketListing
 import com.example.data.model.GameState
@@ -70,6 +78,7 @@ import com.example.data.model.MarketAgeFilter
 import com.example.data.model.MarketFilters
 import com.example.data.model.MarketScope
 import com.example.data.model.MarketSortBy
+import com.example.data.model.MarketStatusFilter
 import com.example.ui.components.ClubCrestOrLogo
 import com.example.ui.components.PlayerAvatar
 import com.example.ui.components.RatingColor
@@ -104,17 +113,40 @@ fun TransferMarketTab(
     onStartScouting: (DeepMarketListing) -> Unit,
     onToggleShortlist: (String) -> Unit,
     onOpenNegotiation: (DeepMarketListing) -> Unit,
+    onSaveFilter: (String) -> Unit = {},
+    onApplySavedFilter: (String) -> Unit = {},
+    onDeleteSavedFilter: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var showAdvancedFilters by remember { mutableStateOf(false) }
+    var showSaveFilterDialog by remember { mutableStateOf(false) }
+    var newFilterName by remember { mutableStateOf("") }
+    var compareSlotA by remember { mutableStateOf<DeepMarketListing?>(null) }
+    var compareSlotB by remember { mutableStateOf<DeepMarketListing?>(null) }
+    var showCompareDialog by remember { mutableStateOf(false) }
+
     val leagues = remember(game.worldClubs, game.leagueName) { TransferEngine.availableLeagueFilters(game) }
+    val clubs = remember(game.teams, game.worldClubs) { TransferEngine.availableClubFilters(game) }
+    val nations = remember(game.teams, game.worldClubs) { TransferEngine.availableNationalityFilters(game) }
     val groups = listOf("الكل", "حارس", "دفاع", "وسط", "هجوم")
+    val attrOptions = remember { listOf("الكل") + WorldCatalog.OUTFIELD_ATTR_KEYS.take(6) }
+
     val activeFiltersCount = listOf(
         filters.leagueFilter != "الكل",
+        filters.clubFilter != "الكل",
+        filters.groupFilter != "الكل",
+        filters.positionFilter != "الكل",
+        filters.nationalityFilter != "الكل",
         filters.ageFilter != MarketAgeFilter.ALL,
-        filters.onlyExpiringContract,
-        filters.onlyListedOrUnhappy,
-        filters.maxPriceMillions < 250,
+        filters.statusFilter != MarketStatusFilter.ALL,
+        filters.preferredFootFilter != "الكل",
+        filters.minRating > 45,
+        filters.minPotential > 45,
+        filters.maxValueMillions < 250.0,
+        filters.maxWageMillions < 50.0,
+        filters.contractExpiryMaxYears < 5,
+        filters.minHeightCm > 155 || filters.maxHeightCm < 210,
+        filters.attrKey != "الكل" && filters.minAttrValue > 0,
     ).count { it }
 
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -193,15 +225,56 @@ fun TransferMarketTab(
         // Collapsible Advanced Filter Drawer
         AnimatedVisibility(visible = showAdvancedFilters) {
             TacticalCard(
-                containerColor = VoidNavy.copy(alpha = 0.94f),
-                borderColor = BroadcastCyan.copy(alpha = 0.4f),
+                containerColor = VoidNavy.copy(alpha = 0.96f),
+                borderColor = BroadcastCyan.copy(alpha = 0.45f),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    // Position + Status Toggles
+                    // Saved filters + Save/Reset actions
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        item {
+                            FilterChipBox(
+                                label = "حفظ الفلتر",
+                                selected = false,
+                                accentColor = ChampionGold,
+                                onClick = { showSaveFilterDialog = true },
+                                testTag = "save_filter_btn",
+                            )
+                        }
+                        if (activeFiltersCount > 0) {
+                            item {
+                                FilterChipBox(
+                                    label = "إعادة ضبط",
+                                    selected = false,
+                                    accentColor = AlertCrimson,
+                                    onClick = { onUpdateFilters { MarketFilters(scope = it.scope, sortBy = it.sortBy, sortAsc = it.sortAsc) } },
+                                    testTag = "reset_filters_btn",
+                                )
+                            }
+                        }
+                        items(game.savedMarketFilters, key = { it.id }) { sf ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                FilterChipBox(
+                                    label = "★ ${sf.name}",
+                                    selected = false,
+                                    accentColor = PitchEmerald,
+                                    onClick = { onApplySavedFilter(sf.id) },
+                                    testTag = "saved_filter_${sf.id}",
+                                )
+                                IconButton(
+                                    onClick = { onDeleteSavedFilter(sf.id) },
+                                    modifier = Modifier.size(48.dp),
+                                ) {
+                                    Icon(Icons.Default.Delete, contentDescription = "حذف الفلتر", tint = AlertCrimson, modifier = Modifier.size(16.dp))
+                                }
+                            }
+                        }
+                    }
+
+                    // Position group + Status filter
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(groups) { g ->
                             FilterChipBox(
@@ -212,26 +285,31 @@ fun TransferMarketTab(
                                 testTag = "market_group_$g",
                             )
                         }
-                        item {
+                        items(MarketStatusFilter.entries) { st ->
                             FilterChipBox(
-                                label = "عقد ينتهي (≤1س)",
-                                selected = filters.onlyExpiringContract,
-                                accentColor = ChampionGold,
-                                onClick = { onUpdateFilters { it.copy(onlyExpiringContract = !it.onlyExpiringContract) } },
-                                testTag = "filter_expiring",
-                            )
-                        }
-                        item {
-                            FilterChipBox(
-                                label = "معروض / غير سعيد",
-                                selected = filters.onlyListedOrUnhappy,
+                                label = st.label,
+                                selected = filters.statusFilter == st,
                                 accentColor = WarnAmber,
-                                onClick = { onUpdateFilters { it.copy(onlyListedOrUnhappy = !it.onlyListedOrUnhappy) } },
-                                testTag = "filter_listed",
+                                onClick = { onUpdateFilters { it.copy(statusFilter = st) } },
+                                testTag = "filter_status_${st.name}",
                             )
                         }
                     }
-                    // League + Age + Max Price
+
+                    // Exact Position Code
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(TransferEngine.ALL_POSITIONS) { pos ->
+                            FilterChipBox(
+                                label = if (pos == "الكل") "كل المراكز" else pos,
+                                selected = filters.positionFilter == pos,
+                                accentColor = BroadcastCyan,
+                                onClick = { onUpdateFilters { it.copy(positionFilter = pos) } },
+                                testTag = "filter_pos_$pos",
+                            )
+                        }
+                    }
+
+                    // Age + Min Rating + Min Potential + Contract Expiry
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(MarketAgeFilter.entries) { af ->
                             FilterChipBox(
@@ -242,16 +320,88 @@ fun TransferMarketTab(
                                 testTag = "filter_age_${af.name}",
                             )
                         }
-                        items(listOf(10, 30, 60, 250)) { cap ->
+                        items(listOf(45 to "أي قوة", 68 to "قوة ≥68", 75 to "قوة ≥75", 82 to "قوة ≥82", 87 to "قوة ≥87")) { (mr, lbl) ->
                             FilterChipBox(
-                                label = if (cap == 250) "أي سعر" else "≤ $cap م",
-                                selected = filters.maxPriceMillions == cap,
+                                label = lbl,
+                                selected = filters.minRating == mr,
+                                accentColor = PitchEmerald,
+                                onClick = { onUpdateFilters { it.copy(minRating = mr) } },
+                                testTag = "filter_minr_$mr",
+                            )
+                        }
+                        items(listOf(45 to "أي إمكانية", 78 to "تطور ≥78", 85 to "تطور ≥85")) { (mp, lbl) ->
+                            FilterChipBox(
+                                label = lbl,
+                                selected = filters.minPotential == mp,
                                 accentColor = ChampionGold,
-                                onClick = { onUpdateFilters { it.copy(maxPriceMillions = cap) } },
-                                testTag = "filter_price_$cap",
+                                onClick = { onUpdateFilters { it.copy(minPotential = mp) } },
+                                testTag = "filter_minp_$mp",
+                            )
+                        }
+                        items(listOf(5 to "أي عقد", 1 to "عقد ≤1س", 2 to "عقد ≤2س")) { (cy, lbl) ->
+                            FilterChipBox(
+                                label = lbl,
+                                selected = filters.contractExpiryMaxYears == cy,
+                                accentColor = WarnAmber,
+                                onClick = { onUpdateFilters { it.copy(contractExpiryMaxYears = cy) } },
+                                testTag = "filter_con_$cy",
                             )
                         }
                     }
+
+                    // Value € + Wage € + Foot + Height
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(listOf(1.0, 5.0, 15.0, 50.0, 100.0, 250.0)) { cap ->
+                            FilterChipBox(
+                                label = if (cap >= 250.0) "أي قيمة" else "≤ ${ValuationEngine.formatEuro(cap)}",
+                                selected = filters.maxValueMillions == cap,
+                                accentColor = ChampionGold,
+                                onClick = { onUpdateFilters { it.copy(maxValueMillions = cap, maxPriceMillions = cap.toInt().coerceAtLeast(1)) } },
+                                testTag = "filter_val_${cap.toInt()}",
+                            )
+                        }
+                        items(listOf(0.5, 2.0, 10.0, 50.0)) { wc ->
+                            FilterChipBox(
+                                label = if (wc >= 50.0) "أي راتب" else "راتب ≤${ValuationEngine.formatEuro(wc)}",
+                                selected = filters.maxWageMillions == wc,
+                                accentColor = BroadcastCyan,
+                                onClick = { onUpdateFilters { it.copy(maxWageMillions = wc) } },
+                                testTag = "filter_wage_${(wc * 10).toInt()}",
+                            )
+                        }
+                        items(listOf("الكل", "يمين", "شمال", "الاتنين")) { ft ->
+                            FilterChipBox(
+                                label = if (ft == "الكل") "أي قدم" else ft,
+                                selected = filters.preferredFootFilter == ft,
+                                accentColor = PitchEmerald,
+                                onClick = { onUpdateFilters { it.copy(preferredFootFilter = ft) } },
+                                testTag = "filter_foot_$ft",
+                            )
+                        }
+                        item {
+                            FilterChipBox(
+                                label = if (filters.minHeightCm >= 185) "طول ≥185 ✓" else "طول ≥185",
+                                selected = filters.minHeightCm >= 185,
+                                accentColor = BroadcastCyan,
+                                onClick = { onUpdateFilters { it.copy(minHeightCm = if (it.minHeightCm >= 185) 155 else 185) } },
+                                testTag = "filter_tall",
+                            )
+                        }
+                    }
+
+                    // Key Attribute filter
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(attrOptions) { ak ->
+                            FilterChipBox(
+                                label = if (ak == "الكل") "أي مهارة" else "$ak ≥75",
+                                selected = filters.attrKey == ak,
+                                accentColor = ChampionGold,
+                                onClick = { onUpdateFilters { it.copy(attrKey = ak, minAttrValue = if (ak == "الكل") 0 else 75) } },
+                                testTag = "filter_attr_$ak",
+                            )
+                        }
+                    }
+
                     // League Picker Row
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(leagues) { lg ->
@@ -261,6 +411,32 @@ fun TransferMarketTab(
                                 accentColor = PitchEmerald,
                                 onClick = { onUpdateFilters { it.copy(leagueFilter = lg) } },
                                 testTag = "filter_league_$lg",
+                            )
+                        }
+                    }
+
+                    // Club Picker Row
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(clubs.take(30)) { cl ->
+                            FilterChipBox(
+                                label = if (cl == "الكل") "كل الأندية" else cl,
+                                selected = filters.clubFilter == cl,
+                                accentColor = BroadcastCyan,
+                                onClick = { onUpdateFilters { it.copy(clubFilter = cl) } },
+                                testTag = "filter_club_$cl",
+                            )
+                        }
+                    }
+
+                    // Nationality Picker Row
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(nations.take(25)) { nt ->
+                            FilterChipBox(
+                                label = if (nt == "الكل") "كل الجنسيات" else nt,
+                                selected = filters.nationalityFilter == nt,
+                                accentColor = WarnAmber,
+                                onClick = { onUpdateFilters { it.copy(nationalityFilter = nt) } },
+                                testTag = "filter_nat_$nt",
                             )
                         }
                     }
@@ -274,11 +450,36 @@ fun TransferMarketTab(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Text(
-                text = "النتائج: ${listings.size} لاعب من ${game.teams.size - 1 + game.worldClubs.size} نادي دائم",
-                style = MaterialTheme.typography.bodySmall,
-                color = TextSecondary,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "النتائج: ${listings.size} لاعب من ${game.teams.size + game.worldClubs.size} نادي",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary,
+                )
+                if (compareSlotA != null) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = BroadcastCyan.copy(alpha = 0.2f),
+                        border = BorderStroke(1.dp, BroadcastCyan),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable {
+                                if (compareSlotA != null && compareSlotB != null) showCompareDialog = true
+                                else compareSlotA = null
+                            }
+                            .testTag("open_compare_banner_btn"),
+                    ) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
+                            Text(
+                                text = if (compareSlotB != null) "مقارنة (2/2) ✓" else "مقارنة: ${compareSlotA!!.listing.player.name.take(10)}...",
+                                fontSize = 11.sp,
+                                color = BroadcastCyan,
+                            )
+                        }
+                    }
+                }
+            }
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(MarketSortBy.entries) { sort ->
                     val isActive = filters.sortBy == sort
@@ -371,10 +572,123 @@ fun TransferMarketTab(
                         onStartScouting = { onStartScouting(selected) },
                         onToggleShortlist = { onToggleShortlist(selected.listing.player.id) },
                         onOpenNegotiation = { onOpenNegotiation(selected) },
+                        onAddToCompare = {
+                            when {
+                                compareSlotA == null || compareSlotA?.listing?.player?.id == selected.listing.player.id -> {
+                                    compareSlotA = selected
+                                }
+                                else -> {
+                                    compareSlotB = selected
+                                    showCompareDialog = true
+                                }
+                            }
+                        },
                     )
                 }
             }
         }
+    }
+
+    if (showSaveFilterDialog) {
+        AlertDialog(
+            onDismissRequest = { showSaveFilterDialog = false },
+            containerColor = MidnightPitch,
+            title = { Text("حفظ الفلتر الحالي", color = ChampionGold) },
+            text = {
+                OutlinedTextField(
+                    value = newFilterName,
+                    onValueChange = { newFilterName = it },
+                    placeholder = { Text("مثال: مواهب مصر تحت 23", color = TextSecondary) },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = PitchEmerald,
+                        unfocusedBorderColor = CardStroke,
+                        focusedTextColor = TextPrimary,
+                        unfocusedTextColor = TextPrimary,
+                    ),
+                    modifier = Modifier.fillMaxWidth().testTag("save_filter_name_input"),
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onSaveFilter(newFilterName)
+                        newFilterName = ""
+                        showSaveFilterDialog = false
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = PitchEmeraldDeep, contentColor = Color.White),
+                    modifier = Modifier.height(48.dp).testTag("confirm_save_filter_btn"),
+                ) { Text("حفظ") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSaveFilterDialog = false }, modifier = Modifier.height(48.dp)) {
+                    Text("إلغاء", color = TextSecondary)
+                }
+            },
+        )
+    }
+
+    if (showCompareDialog && compareSlotA != null && compareSlotB != null) {
+        val a = compareSlotA!!
+        val b = compareSlotB!!
+        AlertDialog(
+            onDismissRequest = { showCompareDialog = false },
+            containerColor = MidnightPitch,
+            title = { Text("مقارنة لاعبين جنباً إلى جنب", color = ChampionGold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(a.listing.player.name, color = PitchEmerald, fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(1f), textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("المعيار", color = TextSecondary, fontSize = 11.sp, modifier = Modifier.width(68.dp), textAlign = TextAlign.Center)
+                        Text(b.listing.player.name, color = BroadcastCyan, fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(1f), textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    val compareRows = listOf(
+                        Triple("النادي", a.listing.sellerClubName, b.listing.sellerClubName),
+                        Triple("الدوري", a.leagueName.take(12), b.leagueName.take(12)),
+                        Triple("المركز", a.listing.player.posCode, b.listing.player.posCode),
+                        Triple("القوة", a.ratingDisplay, b.ratingDisplay),
+                        Triple("الإمكانية", a.potentialDisplay, b.potentialDisplay),
+                        Triple("القيمة", ValuationEngine.formatEuro(a.marketValueMillions), ValuationEngine.formatEuro(b.marketValueMillions)),
+                        Triple("المطلوب", ValuationEngine.formatEuro(a.askingPriceMillions), ValuationEngine.formatEuro(b.askingPriceMillions)),
+                        Triple("الراتب", a.wageDisplay, b.wageDisplay),
+                        Triple("السن", "${a.listing.player.age}", "${b.listing.player.age}"),
+                        Triple("العقد", "${a.listing.player.contractYears}س", "${b.listing.player.contractYears}س"),
+                        Triple("القدم", a.listing.player.preferredFoot, b.listing.player.preferredFoot),
+                        Triple("الطول", "${a.listing.player.heightCm}سم", "${b.listing.player.heightCm}سم"),
+                    )
+                    compareRows.forEach { (lbl, av, bv) ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(VoidNavy.copy(alpha = 0.72f))
+                                .padding(horizontal = 8.dp, vertical = 5.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(av, fontSize = 11.sp, color = TextPrimary, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(lbl, fontSize = 10.sp, color = TextSecondary, modifier = Modifier.width(68.dp), textAlign = TextAlign.Center)
+                            Text(bv, fontSize = 11.sp, color = TextPrimary, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { showCompareDialog = false },
+                    modifier = Modifier.height(48.dp),
+                ) { Text("إغلاق", color = PitchEmerald) }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        compareSlotA = null
+                        compareSlotB = null
+                        showCompareDialog = false
+                    },
+                    modifier = Modifier.height(48.dp),
+                ) { Text("مسح المقارنة", color = AlertCrimson) }
+            },
+        )
     }
 }
 
@@ -435,12 +749,16 @@ private fun MarketPlayerRow(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
                     )
-                    if (item.isTransferListed) {
+                    if (item.isMyClub) {
+                        TinyBadge("فريقي", PitchEmerald)
+                    } else if (item.isTransferListed) {
                         TinyBadge("معروض", ChampionGold)
+                    } else if (item.isLoanListed) {
+                        TinyBadge("للإعارة", BroadcastCyan)
                     } else if (item.isUnhappy) {
                         TinyBadge("غير سعيد", WarnAmber)
                     }
-                    if (item.dataSourceTag != DataSourceTag.REAL) {
+                    if (!item.isMyClub && item.dataSourceTag != DataSourceTag.REAL) {
                         TinyBadge("تقدير", BroadcastCyan)
                     }
                 }
@@ -463,12 +781,12 @@ private fun MarketPlayerRow(
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     Text(
-                        text = "اهتمام: ${item.interestLevel}",
+                        text = if (item.isMyClub) "لاعبك" else "اهتمام: ${item.interestLevel}",
                         fontSize = 9.sp,
-                        color = interestColor,
+                        color = if (item.isMyClub) PitchEmerald else interestColor,
                     )
                     Text(
-                        text = "${item.listing.askingPrice} م",
+                        text = ValuationEngine.formatEuro(if (item.askingPriceMillions > 0.0) item.askingPriceMillions else item.listing.askingPrice.toDouble()),
                         fontFamily = ReadexProFontFamily,
                         fontWeight = FontWeight.Bold,
                         fontSize = 11.sp,
@@ -487,6 +805,7 @@ private fun MarketPlayerInspector(
     onStartScouting: () -> Unit,
     onToggleShortlist: () -> Unit,
     onOpenNegotiation: () -> Unit,
+    onAddToCompare: () -> Unit = {},
 ) {
     val p = item.listing.player
     val isShortlisted = p.id in game.shortlistIds
@@ -550,11 +869,11 @@ private fun MarketPlayerInspector(
             )
         }
 
-        // Key Valuations
+        // Key Valuations (Unified €)
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             MarketMetricBox("القوة", item.ratingDisplay, RatingColor((item.ratingLow + item.ratingHigh) / 2), Modifier.weight(1f))
             MarketMetricBox("الإمكانية", item.potentialDisplay, PitchEmerald, Modifier.weight(1f))
-            MarketMetricBox("التقدير", "~${item.listing.askingPrice}م", ChampionGold, Modifier.weight(1f))
+            MarketMetricBox("القيمة", ValuationEngine.formatEuro(item.marketValueMillions), ChampionGold, Modifier.weight(1f))
             MarketMetricBox("الراتب", item.wageDisplay, BroadcastCyan, Modifier.weight(1f))
         }
 
@@ -651,7 +970,18 @@ private fun MarketPlayerInspector(
         Spacer(modifier = Modifier.weight(1f, fill = true))
 
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (item.knowledgePct < 100 && !item.isBeingScouted) {
+            OutlinedButton(
+                onClick = onAddToCompare,
+                border = BorderStroke(1.dp, BroadcastCyan.copy(alpha = 0.7f)),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = BroadcastCyan),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("compare_market_player_btn"),
+            ) {
+                Icon(Icons.Default.CompareArrows, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("إضافة للمقارنة جنباً إلى جنب", style = MaterialTheme.typography.labelLarge)
+            }
+            if (!item.isMyClub && item.knowledgePct < 100 && !item.isBeingScouted) {
                 OutlinedButton(
                     onClick = onStartScouting,
                     border = BorderStroke(1.dp, BroadcastCyan),
@@ -662,33 +992,37 @@ private fun MarketPlayerInspector(
                     Icon(Icons.Default.TravelExplore, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = if (scoutCost == 0) "إرسال كشاف (مجاني)" else "إرسال كشاف للتأكيد (-1م)",
+                        text = if (scoutCost == 0) "إرسال كشاف (مجاني)" else "إرسال كشاف للتأكيد (${ValuationEngine.formatEuroInt(scoutCost)})",
                         style = MaterialTheme.typography.labelLarge,
                     )
                 }
             }
-            Button(
-                onClick = onOpenNegotiation,
-                enabled = !isLocked,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (game.isTransferWindowOpen) PitchEmeraldDeep else ChampionGold.copy(alpha = 0.22f),
-                    contentColor = if (game.isTransferWindowOpen) Color.White else ChampionGold,
-                    disabledContainerColor = CardSurfaceAlt,
-                    disabledContentColor = TextSecondary,
-                ),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("open_negotiation_btn"),
-            ) {
-                Icon(Icons.Default.Handshake, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = when {
-                        isLocked -> "مفاوضات مجمدة مؤقتاً"
-                        game.isTransferWindowOpen -> "بدء التفاوض (نادي ← وكيل)"
-                        else -> "اتفاق مسبق للنافذة القادمة"
-                    },
-                    style = MaterialTheme.typography.labelLarge,
-                )
+            if (!item.isMyClub) {
+                Button(
+                    onClick = onOpenNegotiation,
+                    enabled = !isLocked,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (game.isTransferWindowOpen) PitchEmeraldDeep else ChampionGold.copy(alpha = 0.22f),
+                        contentColor = if (game.isTransferWindowOpen) Color.White else ChampionGold,
+                        disabledContainerColor = CardSurfaceAlt,
+                        disabledContentColor = TextSecondary,
+                    ),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("open_negotiation_btn"),
+                ) {
+                    Icon(Icons.Default.Handshake, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = when {
+                            isLocked -> "مفاوضات مجمدة مؤقتاً"
+                            game.isTransferWindowOpen -> "بدء التفاوض (نادي ← وكيل)"
+                            else -> "اتفاق مسبق للنافذة القادمة"
+                        },
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                }
+            } else {
+                StatPill("هذا اللاعب ضمن فريقك — استخدم ملفه الشخصي للإعارة أو قائمة الانتقالات", PitchEmerald)
             }
         }
     }

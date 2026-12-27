@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,6 +31,7 @@ import androidx.compose.material.icons.filled.LocalHospital
 import androidx.compose.material.icons.filled.Newspaper
 import androidx.compose.material.icons.filled.PriorityHigh
 import androidx.compose.material.icons.filled.Replay
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SportsSoccer
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
@@ -52,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.engine.GameConstants
 import com.example.data.engine.GameEngine
+import com.example.data.engine.ValuationEngine
 import com.example.data.model.GameState
 import com.example.ui.components.AnimatedMetricBar
 import com.example.ui.components.ClubCrestOrLogo
@@ -90,6 +93,10 @@ fun HomeScreen(
     slotsCount: Int = 1,
     onOpenLoadSlots: () -> Unit = {},
     onOpenClubHub: () -> Unit = {},
+    onOpenGlobalSearch: () -> Unit = {},
+    onOpenClubProfile: (String) -> Unit = {},
+    onOpenCompetitionProfile: (String) -> Unit = {},
+    onOpenMyPlayer: (Int) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     if (game.isFired) {
@@ -103,10 +110,16 @@ fun HomeScreen(
     val rivalTeam = GameEngine.rival(game)
     val myStrength = GameEngine.strength(mine, game).roundToInt()
     val rivalStrength = GameEngine.strength(rivalTeam, game).roundToInt()
-    val squadVal = GameEngine.squadValue(mine)
+    val squadValMillions = mine.players.sumOf { p ->
+        if (p.marketValueMillions > 0.0) p.marketValueMillions
+        else GameEngine.playerPriceDouble(p, game.leagueSlug, com.example.data.engine.EconomyEngine.effectiveClubReputation(game))
+    }
+    val transferBudget = ValuationEngine.effectiveTransferBudget(game)
+    val fanConfidence = ((game.trust * 0.55f + game.morale * 0.45f).roundToInt()).coerceIn(10, 100)
     val formationName = GameConstants.FORMATIONS[game.formationIndex].name
     val tacticSummary = GameEngine.currentTactic(game)
-    val injuredCount = mine.players.count { it.outMatches > 0 }
+    val injuredPlayers = mine.players.mapIndexedNotNull { idx, p -> if (p.outMatches > 0) idx to p else null }
+    val injuredCount = injuredPlayers.size
     val tiredStarters = mine.players.take(11).count { it.fitness < 75 }
 
     Column(
@@ -142,6 +155,7 @@ fun HomeScreen(
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    modifier = Modifier.clickable { onOpenClubProfile("l:${mine.id}") },
                 ) {
                     ClubCrestOrLogo(
                         clubIndex = mine.id,
@@ -177,10 +191,19 @@ fun HomeScreen(
                     }
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                     HeroStatChip(title = "قوة الفريق", value = "$myStrength", color = PitchEmerald)
-                    HeroStatChip(title = "قيمة الفريق", value = "$squadVal م", color = ChampionGold)
-                    HeroStatChip(title = "الميزانية", value = "${game.money} م", color = BroadcastCyan)
+                    HeroStatChip(title = "القيمة", value = ValuationEngine.formatEuro(squadValMillions), color = ChampionGold)
+                    HeroStatChip(title = "الانتقالات", value = ValuationEngine.formatEuro(transferBudget), color = BroadcastCyan)
+                    OutlinedButton(
+                        onClick = onOpenGlobalSearch,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.height(48.dp).testTag("home_global_search_btn"),
+                    ) {
+                        Icon(Icons.Default.Search, contentDescription = "بحث شامل", tint = PitchEmerald, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("بحث", fontSize = 12.sp, color = PitchEmerald)
+                    }
                 }
             }
         }
@@ -237,11 +260,15 @@ fun HomeScreen(
                                     logoUrl = mine.logoUrl,
                                     strength = myStrength,
                                     isMine = true,
-                                    modifier = Modifier.weight(1f),
+                                    modifier = Modifier.weight(1f).clickable { onOpenClubProfile("l:${mine.id}") },
                                 )
                                 Column(
                                     horizontalAlignment = Alignment.CenterHorizontally,
-                                    modifier = Modifier.padding(horizontal = 8.dp),
+                                    modifier = Modifier
+                                        .padding(horizontal = 8.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { onOpenCompetitionProfile("comp:league") }
+                                        .padding(horizontal = 6.dp, vertical = 4.dp),
                                 ) {
                                     Text(
                                         text = "VS",
@@ -264,7 +291,7 @@ fun HomeScreen(
                                     logoUrl = rivalTeam.logoUrl,
                                     strength = rivalStrength,
                                     isMine = false,
-                                    modifier = Modifier.weight(1f),
+                                    modifier = Modifier.weight(1f).clickable { onOpenClubProfile("l:${rivalTeam.id}") },
                                 )
                             }
 
@@ -469,6 +496,27 @@ fun HomeScreen(
                             )
                         }
                     }
+                    if (injuredPlayers.isNotEmpty()) {
+                        TacticalCard(modifier = Modifier.fillMaxWidth()) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("الغائبون للإصابة أو الإيقاف", style = MaterialTheme.typography.labelLarge, color = AlertCrimson)
+                                injuredPlayers.take(4).forEach { (idx, p) ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(VoidNavy.copy(alpha = 0.65f))
+                                            .clickable { onOpenMyPlayer(idx) }
+                                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Text("${p.name} (${p.posCode})", style = MaterialTheme.typography.bodySmall, color = TextPrimary)
+                                        Text("${p.outReason} • ${p.outMatches} م", style = MaterialTheme.typography.bodySmall, color = AlertCrimson)
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
 
                 // Interactive Inbox Preview Card
@@ -579,6 +627,7 @@ fun HomeScreen(
                             )
                         }
                         AnimatedMetricBar(label = "ثقة الإدارة", value = game.trust)
+                        AnimatedMetricBar(label = "ثقة الجماهير", value = fanConfidence)
                         AnimatedMetricBar(label = "معنويات الفريق", value = game.morale)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -591,6 +640,24 @@ fun HomeScreen(
                         // Season progress bar
                         val pct = ((game.round.toFloat() / game.totalRounds.coerceAtLeast(1)) * 100).roundToInt()
                         AnimatedMetricBar(label = "تقدم الموسم (${game.round}/${game.totalRounds})", value = pct)
+                    }
+                }
+
+                // Upcoming Deadlines Card
+                TacticalCard(modifier = Modifier.fillMaxWidth().testTag("home_deadlines_card")) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("المواعيد القادمة", style = MaterialTheme.typography.titleMedium, color = BroadcastCyan)
+                        val matchDaysLeft = (game.nextMatchDay - game.currentDay).coerceAtLeast(0)
+                        Text("• المباراة القادمة: بعد $matchDaysLeft يوم (ضد ${rivalTeam.club})", style = MaterialTheme.typography.bodySmall, color = TextPrimary)
+                        if (game.isDeadlineDay) {
+                            Text("• اليوم الأخير في سوق الانتقالات (Deadline Day)!", style = MaterialTheme.typography.bodySmall, color = AlertCrimson)
+                        } else {
+                            Text("• نافذة الانتقالات: متابعة الجولات حتى الإغلاق", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                        }
+                        val nextObj = game.clubMgmt?.objectives?.firstOrNull { !it.completed && !it.claimed }
+                        if (nextObj != null) {
+                            Text("• هدف الإدارة: ${nextObj.title}", style = MaterialTheme.typography.bodySmall, color = ChampionGold)
+                        }
                     }
                 }
 
@@ -627,6 +694,7 @@ fun HomeScreen(
                                         color = if (isMine) PitchEmerald else Color.Transparent,
                                         shape = RoundedCornerShape(10.dp),
                                     )
+                                    .clickable { onOpenClubProfile("l:${rowTeam.id}") }
                                     .padding(horizontal = 10.dp, vertical = 7.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween,

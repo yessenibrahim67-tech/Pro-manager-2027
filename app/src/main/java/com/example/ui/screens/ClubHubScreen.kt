@@ -45,7 +45,10 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -109,6 +112,8 @@ fun ClubHubScreen(
     onSetMedicalRehabPlan: (String, RehabPlan) -> Unit = { _, _ -> },
     onRushPlayerBack: (String) -> Unit = {},
     onRestPlayerInMedical: (String) -> Unit = {},
+    onPostponeCalendarEvent: (String) -> Unit = {},
+    onScheduleFriendly: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val cm = remember(game.clubMgmt, game.season, game.round, game.myClubIndex) {
@@ -189,7 +194,12 @@ fun ClubHubScreen(
                     onRefreshJobOffers = onRefreshJobOffers,
                     onAcceptJobOffer = onAcceptJobOffer,
                 )
-                3 -> CalendarAndArchivePane(game = game, cm = cm)
+                3 -> CalendarAndArchivePane(
+                    game = game,
+                    cm = cm,
+                    onPostponeEvent = onPostponeCalendarEvent,
+                    onScheduleFriendly = onScheduleFriendly,
+                )
                 4 -> LivingWorldPane(game = game)
                 5 -> DressingRoomPane(
                     game = game,
@@ -761,27 +771,90 @@ private fun ObjectiveCard(obj: BoardObjective, onClaim: () -> Unit) {
 }
 
 @Composable
-private fun CalendarAndArchivePane(game: GameState, cm: ClubManagementState) {
-    val calendar = remember(game.currentDay, game.round, game.competitions) {
-        ClubManagementEngine.buildCalendar(game)
+private fun CalendarAndArchivePane(
+    game: GameState,
+    cm: ClubManagementState,
+    onPostponeEvent: (String) -> Unit,
+    onScheduleFriendly: () -> Unit,
+) {
+    val events = remember(game.currentDay, game.round, game.competitions) {
+        com.example.data.engine.CalendarAndDrawsEngine.buildRichCalendar(game)
     }
+    val clashes = remember(events) { com.example.data.engine.CalendarAndDrawsEngine.detectClashes(events) }
+    var monthView by remember { mutableStateOf(false) }
+    var selectedMonth by remember { mutableStateOf(((game.currentDay - 1) / 28).coerceIn(0, 9)) }
 
     Row(
         modifier = Modifier.fillMaxSize(),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // Conflict-free Calendar
-        TacticalCard(modifier = Modifier.weight(1.1f).fillMaxHeight()) {
+        // Rich Clash-Free Calendar (List & Month view)
+        TacticalCard(modifier = Modifier.weight(1.25f).fillMaxHeight()) {
             Column(modifier = Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("التقويم الموحّد (بدون تعارض)", style = MaterialTheme.typography.titleMedium, color = PitchEmerald)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("التقويم الموحّد للموسم", style = MaterialTheme.typography.titleMedium, color = PitchEmerald)
+                        Text(
+                            text = if (clashes == 0) "✓ خالٍ من التعارضات" else "⚠ تعارضات: $clashes",
+                            fontSize = 10.sp,
+                            color = if (clashes == 0) PitchEmerald else AlertCrimson,
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedButton(
+                            onClick = { monthView = !monthView },
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.height(48.dp).testTag("calendar_view_toggle"),
+                        ) { Text(if (monthView) "عرض قائمة" else "عرض شهري", fontSize = 11.sp, color = BroadcastCyan) }
+                        Button(
+                            onClick = onScheduleFriendly,
+                            colors = ButtonDefaults.buttonColors(containerColor = PitchEmerald, contentColor = VoidNavy),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.height(48.dp).testTag("schedule_friendly_btn"),
+                        ) { Text("+ ودية", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                    }
+                }
+
+                if (monthView) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        com.example.data.engine.CalendarAndDrawsEngine.SEASON_MONTHS.forEachIndexed { idx, label ->
+                            val sel = idx == selectedMonth
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (sel) ChampionGold else VoidNavy,
+                                modifier = Modifier.height(48.dp).clip(RoundedCornerShape(8.dp)).clickable { selectedMonth = idx },
+                            ) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
+                                    Text(label, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = if (sel) VoidNavy else TextPrimary)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                val shown = if (monthView) events.filter { it.monthIndex == selectedMonth } else events
                 LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(calendar) { item ->
+                    items(shown, key = { it.id }) { item ->
                         val col = when (item.type) {
                             "SUPER" -> ChampionGold
-                            "CUP" -> WarnAmber
+                            "CUP", "LEAGUE_CUP" -> WarnAmber
                             "CONTINENTAL" -> BroadcastCyan
-                            "NATIONAL" -> PitchEmerald
+                            "NATIONAL", "WINTER_BREAK" -> PitchEmerald
+                            "FRIENDLY", "PRESEASON" -> Color(0xFF9E8CFF)
+                            "WINDOW" -> AlertCrimson
                             else -> TextPrimary
+                        }
+                        val ha = when (item.isHome) {
+                            true -> "أرضنا"
+                            false -> "خارجنا"
+                            null -> "خاص"
                         }
                         Row(
                             modifier = Modifier
@@ -789,15 +862,26 @@ private fun CalendarAndArchivePane(game: GameState, cm: ClubManagementState) {
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(VoidNavy.copy(alpha = 0.7f))
                                 .border(1.dp, col.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
-                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
-                                StatPill("يوم ${item.day}", accentColor = col)
-                                Text(item.title, style = MaterialTheme.typography.bodyMedium, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    StatPill("${com.example.data.engine.CalendarAndDrawsEngine.SEASON_MONTHS.getOrElse(item.monthIndex) { "" }} ${item.dayOfMonth}", accentColor = col)
+                                    Text(item.title, style = MaterialTheme.typography.bodySmall, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                Text("${item.competition} • ${item.venue} • $ha" + (if (item.postponed) " • مؤجلة" else ""), fontSize = 10.sp, color = TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
-                            Text(item.roundLabel, fontSize = 11.sp, color = col, fontWeight = FontWeight.Bold)
+                            if (item.resultText.isNotBlank()) {
+                                Text(item.resultText, fontSize = 11.sp, color = PitchEmerald, fontWeight = FontWeight.Bold)
+                            } else if (item.canPostpone && !item.postponed) {
+                                OutlinedButton(
+                                    onClick = { onPostponeEvent(item.id) },
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier.height(48.dp).testTag("postpone_${item.id}"),
+                                ) { Text("تأجيل", fontSize = 10.sp, color = WarnAmber) }
+                            }
                         }
                     }
                 }

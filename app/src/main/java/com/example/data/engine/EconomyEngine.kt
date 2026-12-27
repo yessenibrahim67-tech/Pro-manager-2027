@@ -119,11 +119,9 @@ object EconomyEngine {
     }
 
     fun initialClubBudget(team: Team, leagueSlug: String, tier: Int = 1): Float {
-        val profile = profileForLeague(leagueSlug, tier)
         val rep = if (team.reputation > 0) team.reputation else initialClubReputation(team, leagueSlug, tier)
-        val repFactor = (rep / 72f).coerceIn(0.45f, 1.8f)
-        val raw = 14f * profile.budgetScale * repFactor
-        return ((raw * 10f).roundToInt() / 10f).coerceIn(profile.minSafeBudget + 1f, profile.maxHealthyBudget * 0.55f)
+        val fin = WorldTransferCatalog.leagueTierOf(leagueSlug).coerceIn(1, 5)
+        return ValuationEngine.calculateClubTransferBudget(team.club, leagueSlug, rep, tier, fin).toFloat()
     }
 
     fun effectiveClubReputation(state: GameState): Int {
@@ -165,18 +163,16 @@ object EconomyEngine {
      */
     fun realisticPlayerWagePerSeason(player: Player, profile: LeagueEconomyProfile, forceRecalc: Boolean = false): Float {
         if (!forceRecalc && player.annualWage > 0f) {
-            return player.annualWage.coerceAtLeast(0.08f)
+            return player.annualWage.coerceAtLeast(0.03f)
         }
-        val base = ((player.rating - 48).coerceAtLeast(2) * 0.058f * profile.wageScale)
-        val starMult = when {
-            player.rating >= 85 -> 2.3f
-            player.rating >= 80 -> 1.7f
-            player.rating >= 75 -> 1.3f
-            else -> 0.95f
-        }
-        val dropMult = 1f - (player.relegationWageDropPct.coerceIn(0, 40) / 100f)
-        val valFloat = (base * starMult * dropMult).coerceIn(0.08f, 20f * profile.wageScale)
-        return (valFloat * 100f).roundToInt() / 100f
+        val fin = WorldTransferCatalog.leagueTierOf(profile.leagueSlug).coerceIn(1, 5)
+        return ValuationEngine.calculatePlayerWageMillions(
+            player = player,
+            leagueSlug = profile.leagueSlug,
+            clubFinPower = fin,
+            clubRep = 70,
+            tier = profile.tier,
+        )
     }
 
     fun squadWagePerMatch(team: Team, state: GameState): Float {
@@ -564,12 +560,21 @@ object EconomyEngine {
             newFfpNote = "انتهت فترة حظر القيد — استمر في ضبط الميزانية."
         }
 
+        // Apply realistic reserve/tax ceiling on player club cash matching AI clubs so no club gets absurdly rich
+        val effectiveBalanceFraction = if (newMoney > profile.maxHealthyBudget) {
+            newMoney = profile.maxHealthyBudget
+            0f
+        } else {
+            newBalanceFraction
+        }
+        val syncedTransferBudget = (((newMoney + effectiveBalanceFraction.coerceIn(-0.99f, 0.99f)).toDouble().coerceAtLeast(0.0)) * 100.0).roundToInt() / 100.0
+
         // Update AI league club finances realistically so NO club gets absurdly rich or bankrupt
         val totalRounds = ensured.totalRounds.coerceAtLeast(18)
         newTeams = newTeams.mapIndexed { idx, team ->
             if (idx == ensured.myClubIndex) {
                 team.copy(
-                    budgetMillions = newMoney.toFloat(),
+                    budgetMillions = syncedTransferBudget.toFloat(),
                     debtMillions = newDebts.sumOf { it.principalRemaining.toDouble() }.toFloat(),
                 )
             } else {
@@ -595,7 +600,8 @@ object EconomyEngine {
         return ensured.copy(
             teams = newTeams,
             money = newMoney,
-            balanceFraction = newBalanceFraction,
+            transferBudgetMillions = syncedTransferBudget,
+            balanceFraction = effectiveBalanceFraction,
             trust = newTrust,
             debts = newDebts,
             prizeSchedule = updatedSchedule,
@@ -724,9 +730,13 @@ object EconomyEngine {
             )
         }
 
+        val cappedMoney = money.coerceIn(0, nextProfile.maxHealthyBudget)
         var nextState = state.copy(
-            teams = updatedTeams,
-            money = money,
+            teams = updatedTeams.mapIndexed { idx, t ->
+                if (idx == state.myClubIndex) t.copy(budgetMillions = cappedMoney.toFloat()) else t
+            },
+            money = cappedMoney,
+            transferBudgetMillions = cappedMoney.toDouble(),
             clubReputation = nextClubRep,
             debts = remainingDebts,
             prizeSchedule = nextSchedule,

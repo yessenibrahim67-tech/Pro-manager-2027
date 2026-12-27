@@ -40,7 +40,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -55,6 +58,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.engine.CompetitionsEngine
 import com.example.data.engine.GameEngine
+import com.example.data.engine.LeaguePyramidEngine
+import com.example.data.engine.ValuationEngine
+import com.example.ui.screens.competitions.AnimatedDrawOverlayDialog
+import com.example.ui.screens.competitions.DrawsAndRegistrationPane
+import com.example.ui.screens.competitions.LeagueCupAndGlobalsPane
 import com.example.data.model.CompetitionsState
 import com.example.data.model.ContinentalGroupRow
 import com.example.data.model.CupFixture
@@ -89,6 +97,13 @@ fun CompetitionsScreen(
     onPlayContinental: () -> Unit,
     onPlayNationalMatch: () -> Unit,
     onPlayPlayoff: () -> Unit,
+    onPlayLeagueCup: () -> Unit = {},
+    onPlayContinentalSuperCup: () -> Unit = {},
+    onOpenDraw: (String) -> Unit = {},
+    onRevealNextDraw: () -> Unit = {},
+    onRevealAllDraw: () -> Unit = {},
+    onCloseDraw: () -> Unit = {},
+    onToggleRegistration: (String, String) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     val comps = remember(game.competitions, game.season, game.myClubIndex) {
@@ -154,6 +169,21 @@ fun CompetitionsScreen(
                 onClick = { onSelectSubTab(4) },
                 testTag = "comp_tab_national",
             )
+            CompSubTabChip(
+                label = "كأس الرابطة والعالمية",
+                icon = Icons.Default.EmojiEvents,
+                selected = subTab == 5,
+                badge = if (comps.leagueCup.enabled && comps.leagueCup.roundIndex < 4) "!" else null,
+                onClick = { onSelectSubTab(5) },
+                testTag = "comp_tab_league_cup",
+            )
+            CompSubTabChip(
+                label = "القرعة والتسجيل",
+                icon = Icons.Default.Public,
+                selected = subTab == 6,
+                onClick = { onSelectSubTab(6) },
+                testTag = "comp_tab_draws",
+            )
         }
 
         // Content Body
@@ -183,13 +213,35 @@ fun CompetitionsScreen(
                     comps = comps,
                     onPlayPlayoff = onPlayPlayoff,
                 )
-                else -> NationalTeamPane(
+                4 -> NationalTeamPane(
                     game = game,
                     comps = comps,
                     onPlayNational = onPlayNationalMatch,
                 )
+                5 -> LeagueCupAndGlobalsPane(
+                    game = game,
+                    comps = comps,
+                    onPlayLeagueCup = onPlayLeagueCup,
+                    onPlayContinentalSuperCup = onPlayContinentalSuperCup,
+                    onOpenDraw = onOpenDraw,
+                )
+                else -> DrawsAndRegistrationPane(
+                    game = game,
+                    comps = comps,
+                    onOpenDraw = onOpenDraw,
+                    onToggleRegistration = onToggleRegistration,
+                )
             }
         }
+    }
+
+    comps.drawState?.let { activeDraw ->
+        AnimatedDrawOverlayDialog(
+            draw = activeDraw,
+            onRevealNext = onRevealNextDraw,
+            onRevealAll = onRevealAllDraw,
+            onDismiss = onCloseDraw,
+        )
     }
 }
 
@@ -966,14 +1018,30 @@ private fun TiersAndPlayoffPane(
     comps: CompetitionsState,
     onPlayPlayoff: () -> Unit,
 ) {
-    val ranked = remember(game.teams) { GameEngine.standings(game) }
-    val relegStart = (ranked.size - 2).coerceAtLeast(2)
+    val cc = remember(game.leagueSlug) { LeaguePyramidEngine.countryCodeOf(game.leagueSlug) }
+    val pyramidSpecs = remember(cc) { LeaguePyramidEngine.pyramidForCountry(cc) }
+    var selectedSlug by remember(game.leagueSlug) { mutableStateOf(game.leagueSlug) }
+
+    val selectedSpec = remember(selectedSlug, comps.leagueTier) {
+        LeaguePyramidEngine.ruleForLeague(selectedSlug, comps.leagueTier)
+    }
+    val compliance = remember(game.myTeam.players, game.leagueSlug, comps.leagueTier) {
+        LeaguePyramidEngine.squadComplianceReport(game)
+    }
+    val activeDivs = remember(comps.pyramidDivisions) { comps.pyramidDivisions }
+    val selectedDiv = activeDivs.firstOrNull { it.slug == selectedSlug }
+    val isActiveLeague = selectedSlug == game.leagueSlug
+    val ranked = remember(game.teams, game.leagueSlug) { GameEngine.standings(game) }
+    val maxTier = remember(cc) { LeaguePyramidEngine.maxTierForCountry(cc) }
+
+    val autoPromote = selectedSpec.autoPromoteCount
+    val relegStartForActive = (ranked.size - selectedSpec.autoRelegateCount + 1).coerceAtLeast(2)
 
     Row(
         modifier = Modifier.fillMaxSize(),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // Left/Main: Color-coded Promotion/Playoff/Relegation Table
+        // Left/Main: Country pyramid selector + color-coded division table (active or sibling)
         TacticalCard(
             modifier = Modifier
                 .weight(1.35f)
@@ -991,93 +1059,231 @@ private fun TiersAndPlayoffPane(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "خريطة الصعود والهبوط — ${CompetitionsEngine.tierName(comps.leagueTier)}",
+                        text = "هرم ${LeaguePyramidEngine.countryNameAr(cc)} — ${selectedSpec.nameAr}",
                         style = MaterialTheme.typography.titleMedium,
                         color = TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
                     )
-                    Text("نقاط", fontSize = 11.sp, color = TextSecondary)
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = if (selectedSpec.isVerifiedStandard) PitchEmerald.copy(alpha = 0.16f) else ChampionGold.copy(alpha = 0.16f),
+                    ) {
+                        Text(
+                            text = if (selectedSpec.isVerifiedStandard) "لائحة قياسية" else "يحتاج تحقق 26/27",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (selectedSpec.isVerifiedStandard) PitchEmerald else ChampionGold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        )
+                    }
                 }
 
-                // Legend
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    ZoneLegendDot(if (comps.leagueTier == 1) "قاري" else "صعود مباشر", PitchEmerald)
-                    if (comps.leagueTier > 1) ZoneLegendDot("ملحق صعود", BroadcastCyan)
-                    ZoneLegendDot("هبوط", AlertCrimson)
-                }
-
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    itemsIndexed(ranked) { idx, team ->
-                        val pos = idx + 1
-                        val zoneColor = when {
-                            pos <= 2 -> PitchEmerald
-                            comps.leagueTier > 1 && pos in 3..6 -> BroadcastCyan
-                            pos >= relegStart && ranked.size >= 8 -> AlertCrimson
-                            else -> Color.Transparent
-                        }
-                        val isMine = team.id == game.myTeam.id
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(
-                                    when {
-                                        isMine -> PitchEmeraldDark.copy(alpha = 0.5f)
-                                        zoneColor != Color.Transparent -> zoneColor.copy(alpha = 0.08f)
-                                        else -> VoidNavy.copy(alpha = 0.45f)
-                                    }
-                                )
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.weight(1f),
+                // Division selector chips (all linked divisions in the country pyramid)
+                if (pyramidSpecs.size > 1) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        pyramidSpecs.forEach { spec ->
+                            val selected = spec.slug == selectedSlug
+                            val isMineHere = spec.slug == game.leagueSlug
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (selected) PitchEmerald else VoidNavy,
+                                border = BorderStroke(1.dp, if (isMineHere) ChampionGold else CardStroke),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { selectedSlug = spec.slug }
+                                    .testTag("pyramid_div_chip_${spec.slug}"),
                             ) {
                                 Box(
-                                    modifier = Modifier
-                                        .width(4.dp)
-                                        .height(18.dp)
-                                        .clip(RoundedCornerShape(2.dp))
-                                        .background(if (zoneColor != Color.Transparent) zoneColor else CardStroke)
-                                )
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.padding(horizontal = 12.dp),
+                                ) {
+                                    Text(
+                                        text = "درجة ${spec.tier}" + if (isMineHere) " ★" else "",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = if (selected) VoidNavy else TextPrimary,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Legend matching the exact country rule
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    if (selectedSpec.tier == 1) ZoneLegendDot("منافسة / قاري", PitchEmerald)
+                    if (selectedSpec.tier > 1 && autoPromote > 0) ZoneLegendDot("صعود مباشر ($autoPromote)", PitchEmerald)
+                    if (selectedSpec.hasPromotionPlayoff) ZoneLegendDot("ملحق صعود (${selectedSpec.playoffStartPos}-${selectedSpec.playoffEndPos})", BroadcastCyan)
+                    if (selectedSpec.hasRelegationPlayoff) ZoneLegendDot("ملحق بقاء (${selectedSpec.relegationPlayoffPos})", ChampionGold)
+                    if (selectedSpec.tier < maxTier && selectedSpec.autoRelegateCount > 0) ZoneLegendDot("هبوط (${selectedSpec.autoRelegateCount})", AlertCrimson)
+                }
+
+                if (isActiveLeague) {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        itemsIndexed(ranked) { idx, team ->
+                            val pos = idx + 1
+                            val zoneColor = when {
+                                selectedSpec.tier == 1 && pos <= 2 -> PitchEmerald
+                                selectedSpec.tier > 1 && pos <= autoPromote -> PitchEmerald
+                                selectedSpec.hasPromotionPlayoff && pos in selectedSpec.playoffStartPos..selectedSpec.playoffEndPos -> BroadcastCyan
+                                selectedSpec.hasRelegationPlayoff && pos == selectedSpec.relegationPlayoffPos -> ChampionGold
+                                selectedSpec.tier < maxTier && selectedSpec.autoRelegateCount > 0 && pos >= relegStartForActive && ranked.size >= 8 -> AlertCrimson
+                                else -> Color.Transparent
+                            }
+                            val isMine = team.id == game.myTeam.id
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(
+                                        when {
+                                            isMine -> PitchEmeraldDark.copy(alpha = 0.5f)
+                                            zoneColor != Color.Transparent -> zoneColor.copy(alpha = 0.08f)
+                                            else -> VoidNavy.copy(alpha = 0.45f)
+                                        }
+                                    )
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .width(4.dp)
+                                            .height(18.dp)
+                                            .clip(RoundedCornerShape(2.dp))
+                                            .background(if (zoneColor != Color.Transparent) zoneColor else CardStroke)
+                                    )
+                                    Text(
+                                        text = "$pos",
+                                        fontFamily = ReadexProFontFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.sp,
+                                        color = if (isMine) ChampionGold else TextSecondary,
+                                        modifier = Modifier.width(20.dp),
+                                    )
+                                    Text(
+                                        text = team.club,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = if (isMine) PitchEmerald else TextPrimary,
+                                        fontWeight = if (isMine) FontWeight.Bold else FontWeight.Normal,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                                 Text(
-                                    text = "$pos",
+                                    text = "${team.played}ل • ${if (team.goalDiff >= 0) "+${team.goalDiff}" else "${team.goalDiff}"} • ${team.points}ن",
                                     fontFamily = ReadexProFontFamily,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 12.sp,
-                                    color = if (isMine) ChampionGold else TextSecondary,
-                                    modifier = Modifier.width(20.dp),
-                                )
-                                Text(
-                                    text = team.club,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = if (isMine) PitchEmerald else TextPrimary,
-                                    fontWeight = if (isMine) FontWeight.Bold else FontWeight.Normal,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                                    color = if (isMine) ChampionGold else TextPrimary,
                                 )
                             }
-                            Text(
-                                text = "${team.points}",
-                                fontFamily = ReadexProFontFamily,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp,
-                                color = if (isMine) ChampionGold else TextPrimary,
-                            )
+                        }
+                    }
+                } else if (selectedDiv != null) {
+                    val sibRelegStart = (selectedDiv.table.size - selectedSpec.autoRelegateCount + 1).coerceAtLeast(2)
+                    Text(
+                        text = "الجولة ${selectedDiv.playedRounds}/${selectedDiv.totalRounds} • هدّاف الدرجة: ${selectedDiv.topScorerName.ifBlank { "-" }} (${selectedDiv.topScorerGoals} هدف)",
+                        fontSize = 11.sp,
+                        color = BroadcastCyan,
+                    )
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        itemsIndexed(selectedDiv.table) { idx, row ->
+                            val pos = idx + 1
+                            val zoneColor = when {
+                                selectedSpec.tier == 1 && pos <= 2 -> PitchEmerald
+                                selectedSpec.tier > 1 && pos <= autoPromote -> PitchEmerald
+                                selectedSpec.hasPromotionPlayoff && pos in selectedSpec.playoffStartPos..selectedSpec.playoffEndPos -> BroadcastCyan
+                                selectedSpec.hasRelegationPlayoff && pos == selectedSpec.relegationPlayoffPos -> ChampionGold
+                                selectedSpec.tier < maxTier && selectedSpec.autoRelegateCount > 0 && pos >= sibRelegStart -> AlertCrimson
+                                else -> Color.Transparent
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (zoneColor != Color.Transparent) zoneColor.copy(alpha = 0.08f) else VoidNavy.copy(alpha = 0.45f))
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .width(4.dp)
+                                            .height(18.dp)
+                                            .clip(RoundedCornerShape(2.dp))
+                                            .background(if (zoneColor != Color.Transparent) zoneColor else CardStroke)
+                                    )
+                                    Text("$pos", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = TextSecondary, modifier = Modifier.width(20.dp))
+                                    Text(
+                                        text = row.clubName + if (!row.isRealSource) " (تقديري)" else "",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                Text(
+                                    text = "${row.played}ل • ${if (row.gd >= 0) "+${row.gd}" else "${row.gd}"} • ${row.points}ن",
+                                    fontFamily = ReadexProFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp,
+                                    color = TextPrimary,
+                                )
+                            }
+                        }
+                    }
+                    if (selectedDiv.lastResults.isNotEmpty()) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = VoidNavy.copy(alpha = 0.7f),
+                            border = BorderStroke(1.dp, CardStroke),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text("آخر نتائج الدرجة:", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = ChampionGold)
+                                selectedDiv.lastResults.take(3).forEach { res ->
+                                    Text("• $res", fontSize = 11.sp, color = TextSecondary)
+                                }
+                            }
                         }
                     }
                 }
             }
         }
 
-        // Right Column: Tiered Prizes + Playoff CTA + Trophy Cabinet
+        // Right Column: Playoff CTA + Rules/Squad Compliance + Impact Summary + Division History + Prizes + Trophies
         Column(
             modifier = Modifier
                 .weight(0.95f)
@@ -1086,6 +1292,7 @@ private fun TiersAndPlayoffPane(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             if (comps.playoffPending) {
+                val isRelegPlayoff = comps.lastTierEvent.contains("بقاء")
                 TacticalCard(
                     borderColor = AlertCrimson.copy(alpha = 0.8f),
                     containerColor = AlertCrimson.copy(alpha = 0.14f),
@@ -1096,12 +1303,12 @@ private fun TiersAndPlayoffPane(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
-                            text = "⚔️ ملحق الصعود الحاسم!",
+                            text = if (isRelegPlayoff) "⚠️ ملحق البقاء الحاسم!" else "⚔️ ملحق الصعود الحاسم!",
                             style = MaterialTheme.typography.titleMedium,
                             color = Color.White,
                         )
                         Text(
-                            text = "مباراة فاصلة أمام ${comps.playoffOpponent} للصعود إلى ${CompetitionsEngine.tierName((comps.leagueTier - 1).coerceAtLeast(1))}.",
+                            text = "مباراة فاصلة أمام ${comps.playoffOpponent}.",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary,
                         )
@@ -1114,7 +1321,73 @@ private fun TiersAndPlayoffPane(
                                 .height(48.dp)
                                 .testTag("tiers_play_playoff_button"),
                         ) {
-                            Text("العب ملحق الصعود الآن", style = MaterialTheme.typography.labelLarge)
+                            Text(if (isRelegPlayoff) "العب ملحق البقاء الآن" else "العب ملحق الصعود الآن", style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
+                }
+            }
+
+            // Promotion / Relegation financial & squad impact card
+            comps.lastPromotionSummary?.let { impact ->
+                TacticalCard(
+                    borderColor = if (impact.isPromotion) PitchEmerald.copy(alpha = 0.7f) else AlertCrimson.copy(alpha = 0.7f),
+                    containerColor = (if (impact.isPromotion) PitchEmerald else AlertCrimson).copy(alpha = 0.10f),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = if (impact.isPromotion) "🚀 تأثير الصعود الأخير" else "📉 تأثير الهبوط الأخير",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = if (impact.isPromotion) PitchEmerald else AlertCrimson,
+                        )
+                        Text(impact.summary, style = MaterialTheme.typography.bodySmall, color = TextPrimary)
+                        Text(
+                            text = "البث: ${if (impact.tvChangePct >= 0) "+" else ""}${impact.tvChangePct}% • الرعاة: ${if (impact.sponsorChangePct >= 0) "+" else ""}${impact.sponsorChangePct}% • السمعة: ${if (impact.reputationDelta >= 0) "+" else ""}${impact.reputationDelta}",
+                            fontSize = 11.sp,
+                            color = TextSecondary,
+                        )
+                        if (impact.playersWantingLeave.isNotEmpty()) {
+                            Text(
+                                text = "طلب الرحيل: ${impact.playersWantingLeave.joinToString("، ")}",
+                                fontSize = 11.sp,
+                                color = AlertCrimson,
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Active Division Rules & Squad/Foreign-Player Compliance
+            TacticalCard(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "لوائح ${selectedSpec.nameAr}",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = BroadcastCyan,
+                    )
+                    Text("عدد الفرق المعتمد: ${selectedSpec.expectedTeamCount} فريق", style = MaterialTheme.typography.bodySmall, color = TextPrimary)
+                    Text("كسر التعادل: ${selectedSpec.tieBreaker.label}", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                    Text("حد القائمة: ${compliance.currentSquadSize}/${compliance.spec.squadLimit} • الأجانب: ${compliance.currentForeignCount}/${compliance.spec.foreignPlayerLimit}", style = MaterialTheme.typography.bodySmall, color = if (compliance.issues.isEmpty()) PitchEmerald else AlertCrimson)
+                    Text(selectedSpec.verificationNote, fontSize = 10.sp, color = if (selectedSpec.isVerifiedStandard) TextSecondary else ChampionGold)
+                    compliance.issues.forEach { issue ->
+                        Text("⚠️ $issue", fontSize = 11.sp, color = AlertCrimson)
+                    }
+                }
+            }
+
+            // Sibling division history when recorded
+            if (selectedDiv != null && selectedDiv.history.isNotEmpty()) {
+                TacticalCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Text("سجل المواسم — ${selectedDiv.name}", style = MaterialTheme.typography.titleSmall, color = ChampionGold)
+                        selectedDiv.history.take(5).forEach { h ->
+                            Text(
+                                text = "م${h.season}: بطل ${h.champion}" +
+                                    (if (h.promoted.isNotEmpty()) " • صعد: ${h.promoted.joinToString("، ")}" else "") +
+                                    (if (h.playoffWinner.isNotBlank()) " (ملحق: ${h.playoffWinner})" else ""),
+                                fontSize = 11.sp,
+                                color = TextSecondary,
+                            )
                         }
                     }
                 }
@@ -1122,43 +1395,47 @@ private fun TiersAndPlayoffPane(
 
             TacticalCard(modifier = Modifier.fillMaxWidth()) {
                 Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Text(
-                        text = "الجوائز المالية حسب الدرجة",
-                        style = MaterialTheme.typography.titleMedium,
+                        text = "درجات ${LeaguePyramidEngine.countryNameAr(cc)} والمكافآت",
+                        style = MaterialTheme.typography.titleSmall,
                         color = ChampionGold,
                     )
-                    listOf(1, 2, 3).forEach { tier ->
+                    (1..maxTier).forEach { tier ->
                         val active = comps.leagueTier == tier
+                        val tierSlug = LeaguePyramidEngine.slugForTier(cc, tier) ?: game.leagueSlug
+                        val tierLabel = LeaguePyramidEngine.ruleForLeague(tierSlug, tier).nameAr
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(if (active) PitchEmeraldDark.copy(alpha = 0.55f) else VoidNavy.copy(alpha = 0.65f))
                                 .border(1.dp, if (active) PitchEmerald else CardStroke, RoundedCornerShape(10.dp))
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Column {
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = CompetitionsEngine.tierName(tier) + if (active) " (درجتك)" else "",
-                                    style = MaterialTheme.typography.labelLarge,
+                                    text = tierLabel + if (active) " (درجتك)" else "",
+                                    style = MaterialTheme.typography.labelMedium,
                                     color = if (active) PitchEmerald else TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
-                                    text = "مكافأة تحقيق الهدف: +${CompetitionsEngine.tierGoalBonus(tier)}م",
-                                    fontSize = 11.sp,
+                                    text = "مكافأة الهدف: +${ValuationEngine.formatEuro(CompetitionsEngine.tierGoalBonus(tier).toDouble())}",
+                                    fontSize = 10.sp,
                                     color = TextSecondary,
                                 )
                             }
                             Text(
-                                text = "${CompetitionsEngine.tierBasePrize(tier)} م",
+                                text = ValuationEngine.formatEuro(CompetitionsEngine.tierBasePrize(tier).toDouble()),
                                 fontFamily = ReadexProFontFamily,
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 15.sp,
+                                fontSize = 13.sp,
                                 color = ChampionGold,
                             )
                         }
@@ -1168,12 +1445,12 @@ private fun TiersAndPlayoffPane(
 
             TacticalCard(modifier = Modifier.fillMaxWidth()) {
                 Column(
-                    modifier = Modifier.padding(14.dp),
+                    modifier = Modifier.padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Text(
                         text = "خزينة ألقابك (${comps.trophies.size})",
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleSmall,
                         color = TextPrimary,
                     )
                     if (comps.trophies.isEmpty()) {

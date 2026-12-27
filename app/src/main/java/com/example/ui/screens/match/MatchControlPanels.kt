@@ -195,6 +195,9 @@ fun MatchDugoutConsole(
     onChangeMentality: (Int) -> Unit,
     onChangePressing: (Int) -> Unit,
     onIndividualTalk: (String, IndividualTalkType) -> Unit,
+    onChangeTempo: (Int) -> Unit = {},
+    onChangeWidth: (Int) -> Unit = {},
+    onToggleTimeWasting: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     TacticalCard(
@@ -261,6 +264,9 @@ fun MatchDugoutConsole(
                         onChangeFormation = onChangeFormation,
                         onChangeMentality = onChangeMentality,
                         onChangePressing = onChangePressing,
+                        onChangeTempo = onChangeTempo,
+                        onChangeWidth = onChangeWidth,
+                        onToggleTimeWasting = onToggleTimeWasting,
                     )
                     else -> LiveStatsTabContent(session)
                 }
@@ -353,12 +359,18 @@ fun EnhancedMatchEventRow(event: MatchEvent, isMySide: Boolean) {
         MatchEventKind.SHOUT -> ChampionGold to "📢"
         MatchEventKind.TALK -> PitchEmerald to "🗣️"
         MatchEventKind.CORNER -> BroadcastCyan to "🚩"
+        MatchEventKind.FREE_KICK -> BroadcastCyan to "🎯"
+        MatchEventKind.PENALTY -> ChampionGold to "🥅"
+        MatchEventKind.THROW_IN -> PitchEmerald to "↩️"
+        MatchEventKind.OFFSIDE -> WarnAmber to "🚩"
+        MatchEventKind.VAR -> BroadcastCyan to "📺"
+        MatchEventKind.DEFLECTION -> WarnAmber to "🛡️"
         MatchEventKind.FOUL -> WarnAmber to "⚠️"
         MatchEventKind.HALFTIME -> ChampionGold to "⏸️"
         MatchEventKind.FULL_TIME -> PitchEmerald to "🏁"
         MatchEventKind.BUILD_UP -> CardStroke to "▸"
     }
-    val isMajor = event.kind in listOf(MatchEventKind.GOAL, MatchEventKind.RED_CARD, MatchEventKind.INJURY)
+    val isMajor = event.kind in listOf(MatchEventKind.GOAL, MatchEventKind.PENALTY, MatchEventKind.VAR, MatchEventKind.RED_CARD, MatchEventKind.INJURY)
     val minLabel = if (event.stoppageMinute > 0) "${event.minute}+${event.stoppageMinute}'" else "${event.minute}'"
 
     Row(
@@ -636,6 +648,9 @@ private fun LiveTacticsTabContent(
     onChangeFormation: (Int) -> Unit,
     onChangeMentality: (Int) -> Unit,
     onChangePressing: (Int) -> Unit,
+    onChangeTempo: (Int) -> Unit,
+    onChangeWidth: (Int) -> Unit,
+    onToggleTimeWasting: () -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -777,6 +792,41 @@ private fun LiveTacticsTabContent(
                 )
             }
         }
+
+        // Tempo Switcher
+        Text("إيقاع اللعب", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = ChampionGold)
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            com.example.data.engine.MatchAtmosphereEngine.TEMPO_LABELS.forEachIndexed { idx, label ->
+                TacticPillButton(
+                    label = label,
+                    active = session.liveTempoIndex == idx,
+                    accent = BroadcastCyan,
+                    onClick = { onChangeTempo(idx) },
+                    modifier = Modifier.weight(1f).testTag("live_tempo_$idx"),
+                )
+            }
+        }
+
+        // Width Switcher & Time Wasting Toggle
+        Text("عرض الملعب وإضاعة الوقت", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = ChampionGold)
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            com.example.data.engine.MatchAtmosphereEngine.WIDTH_LABELS.forEachIndexed { idx, label ->
+                TacticPillButton(
+                    label = label,
+                    active = session.liveWidthIndex == idx,
+                    accent = PitchEmerald,
+                    onClick = { onChangeWidth(idx) },
+                    modifier = Modifier.weight(1f).testTag("live_width_$idx"),
+                )
+            }
+        }
+        TacticPillButton(
+            label = if (session.liveTimeWasting) "⏱️ إضاعة الوقت: مفعّل" else "⏱️ إضاعة الوقت: متوقف",
+            active = session.liveTimeWasting,
+            accent = WarnAmber,
+            onClick = onToggleTimeWasting,
+            modifier = Modifier.fillMaxWidth().testTag("live_time_wasting_toggle"),
+        )
     }
 }
 
@@ -812,16 +862,26 @@ private fun TacticPillButton(
 
 @Composable
 private fun LiveStatsTabContent(session: LiveMatchSession) {
-    MatchStatsComparisonCard(
-        stats = session.stats,
-        homeName = session.homeTeamName,
-        awayName = session.awayTeamName,
-        homeColor = Color(session.homeColorHex),
-        awayColor = Color(session.awayColorHex),
+    var showPassMap by remember { mutableStateOf(false) }
+    Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState()),
-    )
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        MatchStatsComparisonCard(
+            stats = session.stats,
+            homeName = session.homeTeamName,
+            awayName = session.awayTeamName,
+            homeColor = Color(session.homeColorHex),
+            awayColor = Color(session.awayColorHex),
+        )
+        MiniHeatAndPassMapCard(
+            session = session,
+            showPassMap = showPassMap,
+            onToggleMode = { showPassMap = it },
+        )
+    }
 }
 
 @Composable

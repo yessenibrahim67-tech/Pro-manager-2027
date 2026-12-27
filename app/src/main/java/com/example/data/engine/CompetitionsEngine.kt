@@ -22,19 +22,22 @@ object CompetitionsEngine {
     fun tierName(tier: Int): String = when (tier) {
         1 -> "الدرجة الممتازة"
         2 -> "الدرجة الأولى"
-        else -> "الدرجة الثانية"
+        3 -> "الدرجة الثانية"
+        else -> "الدرجة الثالثة"
     }
 
     fun tierBasePrize(tier: Int): Int = when (tier) {
         1 -> 30
         2 -> 18
-        else -> 10
+        3 -> 10
+        else -> 6
     }
 
     fun tierGoalBonus(tier: Int): Int = when (tier) {
         1 -> 8
         2 -> 5
-        else -> 3
+        3 -> 3
+        else -> 2
     }
 
     private fun inferRegion(slug: String): String = when {
@@ -96,7 +99,8 @@ object CompetitionsEngine {
     }
 
     private fun inferInitialTier(slug: String): Int = when {
-        slug.endsWith(".3") || slug.endsWith(".4") -> 3
+        slug.endsWith(".4") -> 4
+        slug.endsWith(".3") -> 3
         slug.endsWith(".2") -> 2
         else -> 1
     }
@@ -184,11 +188,14 @@ object CompetitionsEngine {
                 stage = "التصفيات القارية",
                 calledUpNames = calledUp,
             ),
-            leagueTier = existingTier.coerceIn(1, 3),
+            leagueTier = existingTier.coerceIn(1, 4),
             lastTierEvent = lastTierEvent,
             playoffPending = playoffPending,
             playoffOpponent = playoffOpponent,
             trophies = trophies,
+            leagueCup = CalendarAndDrawsEngine.buildLeagueCup(state, random),
+            continentalFormat = CalendarAndDrawsEngine.continentalCompetitionName(state.leagueSlug, 1).second,
+            clubWorldCup = CalendarAndDrawsEngine.buildClubWorldCup(state),
         )
     }
 
@@ -534,17 +541,65 @@ object CompetitionsEngine {
     }
 
     fun playPromotionPlayoff(state: GameState, random: Random = Random.Default): Pair<GameState, String> {
-        val ensured = ensureInitial(state, random)
+        val ensured = LeaguePyramidEngine.ensurePyramid(ensureInitial(state, random), random)
         val comps = ensured.competitions!!
         if (!comps.playoffPending) return ensured to "مفيش ملحق صعود متاح حالياً"
 
+        val oldTier = comps.leagueTier
+        val oldSlug = ensured.leagueSlug
+        val oldLeagueName = ensured.leagueName
+        val cc = LeaguePyramidEngine.countryCodeOf(oldSlug)
+        val isRelegationPlayoff = comps.lastTierEvent.contains("بقاء")
+
         val (hg, ag) = simScore(isMyHome = true, isMyAway = false, state = ensured, random = random)
         val won = hg > ag || (hg == ag && random.nextDouble() < 0.58)
-        return if (won) {
-            val newTier = (comps.leagueTier - 1).coerceAtLeast(1)
-            val bonus = if (newTier == 1) 5 else 3
-            val msg = "🚀 فزت في ملحق الصعود ($hg-$ag) أمام ${comps.playoffOpponent}! صعدت إلى ${tierName(newTier)} (+${bonus}م)"
-            ensured.copy(
+        val bracketNote = "${ensured.myTeam.club} $hg - $ag ${comps.playoffOpponent}"
+
+        return if (isRelegationPlayoff) {
+            if (won) {
+                val msg = "✅ فزت في ملحق البقاء ($bracketNote) — استمرار في ${LeaguePyramidEngine.ruleForLeague(oldSlug, oldTier).nameAr}"
+                ensured.copy(
+                    trust = min(100, ensured.trust + 8),
+                    morale = min(100, ensured.morale + 8),
+                    news = (listOf(msg) + ensured.news).take(15),
+                    competitions = comps.copy(
+                        playoffPending = false,
+                        playoffOpponent = "",
+                        lastTierEvent = "النجاة من الهبوط عبر الملحق",
+                        lastPlayoffBracket = (listOf(bracketNote) + comps.lastPlayoffBracket).take(6),
+                    ),
+                ) to msg
+            } else {
+                val maxTier = LeaguePyramidEngine.maxTierForCountry(cc)
+                val newTier = (oldTier + 1).coerceAtMost(maxTier)
+                val newSlug = LeaguePyramidEngine.slugForTier(cc, newTier) ?: oldSlug
+                val newName = LeaguePyramidEngine.ruleForLeague(newSlug, newTier).nameAr
+                val msg = "⬇️ خسرت ملحق البقاء ($bracketNote) — هبوط إلى $newName"
+                val base = ensured.copy(
+                    leagueSlug = newSlug,
+                    leagueName = newName,
+                    morale = max(20, ensured.morale - 10),
+                    news = (listOf(msg) + ensured.news).take(15),
+                    competitions = comps.copy(
+                        leagueTier = newTier,
+                        playoffPending = false,
+                        playoffOpponent = "",
+                        lastTierEvent = "هبوط عبر الملحق إلى $newName",
+                        lastPlayoffBracket = (listOf(bracketNote) + comps.lastPlayoffBracket).take(6),
+                    ),
+                )
+                val shocked = EconomyEngine.applyRelegationEconomyShock(base)
+                LeaguePyramidEngine.applyRelegationWishes(shocked, oldTier, newTier, oldLeagueName, newName) to msg
+            }
+        } else if (won) {
+            val newTier = (oldTier - 1).coerceAtLeast(1)
+            val newSlug = LeaguePyramidEngine.slugForTier(cc, newTier) ?: oldSlug
+            val newName = LeaguePyramidEngine.ruleForLeague(newSlug, newTier).nameAr
+            val bonus = when (newTier) { 1 -> 6; 2 -> 4; else -> 2 }
+            val msg = "🚀 فزت في ملحق الصعود ($bracketNote)! صعدت إلى $newName (+${bonus}م)"
+            val base = ensured.copy(
+                leagueSlug = newSlug,
+                leagueName = newName,
                 money = ensured.money + bonus,
                 trust = min(100, ensured.trust + 10),
                 morale = min(100, ensured.morale + 10),
@@ -553,11 +608,13 @@ object CompetitionsEngine {
                     leagueTier = newTier,
                     playoffPending = false,
                     playoffOpponent = "",
-                    lastTierEvent = "صعود عبر الملحق إلى ${tierName(newTier)}",
+                    lastTierEvent = "صعود عبر الملحق إلى $newName",
+                    lastPlayoffBracket = (listOf(bracketNote) + comps.lastPlayoffBracket).take(6),
                 ),
-            ) to msg
+            )
+            LeaguePyramidEngine.applyPromotionImpact(base, oldTier, newTier, oldLeagueName, newName) to msg
         } else {
-            val msg = "خسرت ملحق الصعود ($hg-$ag) أمام ${comps.playoffOpponent} — استمرار في ${tierName(comps.leagueTier)}"
+            val msg = "خسرت ملحق الصعود ($bracketNote) — استمرار في ${LeaguePyramidEngine.ruleForLeague(oldSlug, oldTier).nameAr}"
             ensured.copy(
                 morale = max(20, ensured.morale - 6),
                 news = (listOf(msg) + ensured.news).take(15),
@@ -565,6 +622,7 @@ object CompetitionsEngine {
                     playoffPending = false,
                     playoffOpponent = "",
                     lastTierEvent = "خسارة ملحق الصعود",
+                    lastPlayoffBracket = (listOf(bracketNote) + comps.lastPlayoffBracket).take(6),
                 ),
             ) to msg
         }
@@ -575,6 +633,10 @@ object CompetitionsEngine {
         val tierBonusMoney: Int,
         val tierNewsLine: String,
         val updatedTrophies: List<String>,
+        val nextLeagueSlug: String = "",
+        val nextLeagueName: String = "",
+        val promotedDirectly: Boolean = false,
+        val relegatedDirectly: Boolean = false,
     )
 
     fun transitionSeason(
@@ -583,65 +645,57 @@ object CompetitionsEngine {
         teamCount: Int,
         random: Random = Random.Default,
     ): SeasonTransitionResult {
-        val current = ensureInitial(state, random).competitions!!
-        var nextTier = current.leagueTier
-        var tierBonus = 0
-        var eventLine = "البقاء في ${tierName(nextTier)}"
-        var playoffPending = false
-        var playoffOpp = ""
+        val current = LeaguePyramidEngine.ensurePyramid(ensureInitial(state, random), random).competitions!!
         val trophies = current.trophies.toMutableList()
         if (myPos == 1) {
-            trophies.add(0, "بطل الدوري — ${tierName(nextTier)} (م${state.season})")
+            trophies.add(0, "بطل ${LeaguePyramidEngine.ruleForLeague(state.leagueSlug, current.leagueTier).nameAr} (م${state.season})")
         }
+        val outcome = LeaguePyramidEngine.evaluateMyOutcome(state.copy(competitions = current), myPos, teamCount, random)
+        val nextName = LeaguePyramidEngine.ruleForLeague(outcome.nextSlug, outcome.nextTier).nameAr
 
-        val relegStart = max(2, teamCount - 2)
-        when (current.leagueTier) {
-            1 -> if (myPos >= relegStart && teamCount >= 8) {
-                nextTier = 2
-                eventLine = "⬇️ هبوط إلى ${tierName(2)}"
-            } else if (myPos == 1) {
-                tierBonus = 6
-                eventLine = "👑 بطل ${tierName(1)} (+6م)"
-            }
-            2 -> when {
-                myPos <= 2 -> {
-                    nextTier = 1
-                    tierBonus = 5
-                    eventLine = "⬆️ صعود مباشر إلى ${tierName(1)} (+5م)"
-                }
-                myPos in 3..6 -> {
-                    playoffPending = true
-                    playoffOpp = state.teams.filter { it.id != state.myTeam.id }.randomOrNull(random)?.club ?: "نادي الملحق"
-                    eventLine = "⚔️ تأهلت لملحق الصعود أمام $playoffOpp!"
-                }
-                myPos >= relegStart && teamCount >= 8 -> {
-                    nextTier = 3
-                    eventLine = "⬇️ هبوط إلى ${tierName(3)}"
-                }
-            }
-            else -> when {
-                myPos <= 2 -> {
-                    nextTier = 2
-                    tierBonus = 3
-                    eventLine = "⬆️ صعود مباشر إلى ${tierName(2)} (+3م)"
-                }
-                myPos in 3..6 -> {
-                    playoffPending = true
-                    playoffOpp = state.teams.filter { it.id != state.myTeam.id }.randomOrNull(random)?.club ?: "نادي الملحق"
-                    eventLine = "⚔️ تأهلت لملحق الصعود أمام $playoffOpp!"
-                }
-            }
-        }
+        val wonCup = current.domesticCup.championName == state.myTeam.club
+        val (nextContTier, qualLabel) = CalendarAndDrawsEngine.resolveQualificationFromFinish(
+            slug = outcome.nextSlug,
+            prevPosition = myPos,
+            wonDomesticCup = wonCup,
+            leagueTier = outcome.nextTier,
+        )
+        val (contName, contFmt) = CalendarAndDrawsEngine.continentalCompetitionName(outcome.nextSlug, nextContTier.coerceAtLeast(1))
 
         val fresh = buildFreshSeasonCompetitions(
-            state = state.copy(season = state.season + 1),
-            existingTier = nextTier,
+            state = state.copy(season = state.season + 1, leagueSlug = outcome.nextSlug, leagueName = nextName),
+            existingTier = outcome.nextTier,
             trophies = trophies,
-            lastTierEvent = eventLine,
-            playoffPending = playoffPending,
-            playoffOpponent = playoffOpp,
+            lastTierEvent = outcome.eventLine,
+            playoffPending = outcome.playoffPending,
+            playoffOpponent = outcome.playoffOpponent,
             random = random,
+        ).let { base ->
+            base.copy(
+                pyramidVersion = current.pyramidVersion,
+                pyramidCountryCode = current.pyramidCountryCode,
+                pyramidDivisions = current.pyramidDivisions,
+                lastPromotionSummary = current.lastPromotionSummary,
+                lastPlayoffBracket = current.lastPlayoffBracket,
+                continentalTier = nextContTier.coerceAtLeast(1),
+                continentalFormat = contFmt,
+                continental = base.continental.copy(tournamentName = contName),
+                qualifiedNextContinental = qualLabel,
+                continentalSuperCupPlayed = false,
+                continentalSuperCupWinner = "",
+                postponedEventIds = emptyList(),
+                scheduledFriendlies = emptyList(),
+            )
+        }
+        return SeasonTransitionResult(
+            nextCompetitions = fresh,
+            tierBonusMoney = outcome.tierBonusMoney,
+            tierNewsLine = outcome.eventLine,
+            updatedTrophies = trophies,
+            nextLeagueSlug = outcome.nextSlug,
+            nextLeagueName = nextName,
+            promotedDirectly = outcome.promotedDirectly,
+            relegatedDirectly = outcome.relegatedDirectly,
         )
-        return SeasonTransitionResult(fresh, tierBonus, eventLine, trophies)
     }
 }

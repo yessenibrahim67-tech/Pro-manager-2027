@@ -40,6 +40,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.engine.GameEngine
 import com.example.data.engine.TransferEngine
+import com.example.data.engine.ValuationEngine
 import com.example.data.model.ClubBidTerms
 import com.example.data.model.DeepMarketListing
 import com.example.data.model.GameState
@@ -93,10 +94,14 @@ fun TransfersScreen(
     onAcceptPlayerCounter: () -> Unit,
     onAcceptOffer: (String) -> Unit,
     onCounterOffer: (String) -> Unit,
+    onCounterOfferCustom: (String, Double) -> Unit = { id, _ -> onCounterOffer(id) },
     onRejectOffer: (String) -> Unit,
     onExerciseBuyOption: (String) -> Unit,
     onFetchWorldLeague: (String) -> Unit,
     onSelectHistoryFilter: (Int) -> Unit,
+    onSaveFilter: (String) -> Unit = {},
+    onApplySavedFilter: (String) -> Unit = {},
+    onDeleteSavedFilter: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val windowStatus = game.transferWindowStatus
@@ -122,11 +127,15 @@ fun TransfersScreen(
         game.shortlistIds,
         game.scoutLevel,
         game.lockedOutPlayerDays,
+        game.pricingVersion,
         searchQuery,
         filters,
     ) {
         TransferEngine.buildDeepMarket(game, searchQuery, filters)
     }
+    val trBud = ValuationEngine.effectiveTransferBudget(game)
+    val wgBud = ValuationEngine.effectiveWageBudget(game)
+    val wgUsed = remember(game.myTeam.players) { ValuationEngine.squadAnnualWageBill(game.myTeam.players) }
     val selectedListing = listings.firstOrNull { it.listing.player.id == selectedPlayerId } ?: listings.firstOrNull()
 
     Column(
@@ -201,9 +210,11 @@ fun TransfersScreen(
                                 )
                             }
                             Text(
-                                text = "• الميزانية: ${game.money} مليون",
+                                text = "• الانتقالات: ${ValuationEngine.formatEuro(trBud)} • الرواتب: ${ValuationEngine.formatEuro(wgUsed)}/${ValuationEngine.formatEuro(wgBud)}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = ChampionGold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                             Icon(
                                 imageVector = Icons.Default.Public,
@@ -212,7 +223,7 @@ fun TransfersScreen(
                                 modifier = Modifier.size(13.dp),
                             )
                             Text(
-                                text = "$worldClubsCount نادي عالمي",
+                                text = "$worldClubsCount نادي",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = BroadcastCyan,
                             )
@@ -237,7 +248,7 @@ fun TransfersScreen(
                     ) {
                         Icon(Icons.Default.Upgrade, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("تطوير الكشافة ($scoutCost م)", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                        Text("تطوير الكشافة (${ValuationEngine.formatEuroInt(scoutCost)})", style = MaterialTheme.typography.labelLarge, maxLines = 1)
                     }
                 } else {
                     StatPill("كشافة عالمية", ChampionGold, ChampionGoldDark)
@@ -367,6 +378,9 @@ fun TransfersScreen(
                 onStartScouting = onStartScouting,
                 onToggleShortlist = onToggleShortlist,
                 onOpenNegotiation = onOpenNegotiation,
+                onSaveFilter = onSaveFilter,
+                onApplySavedFilter = onApplySavedFilter,
+                onDeleteSavedFilter = onDeleteSavedFilter,
                 modifier = Modifier.weight(1f),
             )
             1 -> ScoutingAssignmentsTab(
@@ -380,6 +394,7 @@ fun TransfersScreen(
                 isWindowOpen = game.isTransferWindowOpen,
                 onAccept = onAcceptOffer,
                 onCounter = onCounterOffer,
+                onCounterCustom = onCounterOfferCustom,
                 onReject = onRejectOffer,
                 modifier = Modifier.weight(1f),
             )

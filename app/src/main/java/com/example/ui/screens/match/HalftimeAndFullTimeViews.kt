@@ -476,6 +476,32 @@ fun FullTimeReportView(
                             homeColor = Color(session.homeColorHex),
                             awayColor = Color(session.awayColorHex),
                         )
+                        var postShowPass by remember { mutableStateOf(false) }
+                        MiniHeatAndPassMapCard(
+                            session = session,
+                            showPassMap = postShowPass,
+                            onToggleMode = { postShowPass = it },
+                        )
+                    }
+                }
+
+                if (session.postMatchAnalysis.isNotEmpty() || session.fanReactionText.isNotEmpty()) {
+                    TacticalCard(borderColor = PitchEmerald.copy(alpha = 0.6f), modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("تحليل النتيجة: لماذا ${if (myGoals > oppGoals) "فزنا" else if (myGoals == oppGoals) "تعادلنا" else "خسرنا"}؟", style = MaterialTheme.typography.titleSmall, color = PitchEmerald)
+                            session.postMatchAnalysis.forEach { bullet ->
+                                Text("• $bullet", style = MaterialTheme.typography.bodySmall, color = TextPrimary)
+                            }
+                            if (session.fanReactionText.isNotEmpty()) {
+                                Text(
+                                    text = "📣 رد فعل الجماهير: ${session.fanReactionText}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = ChampionGold,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(top = 4.dp),
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -582,6 +608,22 @@ fun FullTimeReportView(
                                     modifier = Modifier.padding(horizontal = 8.dp),
                                 )
                                 Text(res.awayName, style = MaterialTheme.typography.bodySmall, color = TextPrimary, modifier = Modifier.weight(1f), maxLines = 1, textAlign = TextAlign.End)
+                            }
+                        }
+                        if (session.otherRoundHighlights.isNotEmpty()) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 4.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(ChampionGold.copy(alpha = 0.1f))
+                                    .padding(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(3.dp),
+                            ) {
+                                Text("أبرز أحداث الجولة", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = ChampionGold)
+                                session.otherRoundHighlights.forEach { note ->
+                                    Text("• $note", fontSize = 10.sp, color = TextPrimary)
+                                }
                             }
                         }
                     }

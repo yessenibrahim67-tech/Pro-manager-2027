@@ -36,7 +36,17 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import com.example.data.engine.ValuationEngine
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -179,17 +189,20 @@ fun IncomingOffersDeepTab(
     isWindowOpen: Boolean,
     onAccept: (String) -> Unit,
     onCounter: (String) -> Unit,
+    onCounterCustom: (String, Double) -> Unit = { id, _ -> onCounter(id) },
     onReject: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    var counteringOffer by remember { mutableStateOf<IncomingOffer?>(null) }
+
     if (offers.isEmpty()) {
         TacticalCard(modifier = modifier.fillMaxWidth()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Icon(Icons.Default.LocalOffer, contentDescription = null, tint = ChampionGold, modifier = Modifier.size(40.dp))
-                    Text("لا توجد عروض بيع واردة حالياً", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                    Text("لا توجد عروض بيع أو إعارة واردة حالياً", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
                     Text(
-                        text = if (isWindowOpen) "الأندية المنافسة والعالمية ترسل عروض شراء وإعارة وتبادل تلقائياً" else "ستبدأ العروض بالوصول عند فتح فترة القيد القادمة",
+                        text = if (isWindowOpen) "أدرج أي لاعب في قائمة الانتقالات أو الإعارة من ملفه الشخصي لجذب عروض واقعية فوراً" else "ستبدأ العروض بالوصول عند فتح فترة القيد القادمة",
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary,
                     )
@@ -207,6 +220,7 @@ fun IncomingOffersDeepTab(
                     DealType.EXCHANGE_CASH -> WarnAmber
                     DealType.PERMANENT -> ChampionGold
                 }
+                val exactFee = if (offer.offeredFeeMillions > 0.0) offer.offeredFeeMillions else offer.offeredFee.toDouble()
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = CardSurface,
@@ -231,15 +245,19 @@ fun IncomingOffersDeepTab(
                                 color = TextSecondary,
                             )
                             val detail = buildList {
-                                if (offer.installments > 0) add("أقساط ${offer.installments}م")
+                                if (offer.installments > 0) add("أقساط ${ValuationEngine.formatEuroInt(offer.installments)}")
                                 if (offer.sellOnPct > 0) add("إعادة بيع ${offer.sellOnPct}%")
-                                if (offer.dealType == DealType.LOAN) add("راتب ${offer.loanWageSplitPct}%")
-                                if (offer.loanBuyOption != LoanBuyOption.NONE) add("${offer.loanBuyOption.label} ${offer.loanBuyFee}م")
+                                if (offer.dealType == DealType.LOAN) {
+                                    add("${offer.durationMatches} ماتش")
+                                    add("راتب ${offer.loanWageSplitPct}%")
+                                    add("مشاركة ≥${offer.minPlayingTimePct}%")
+                                }
+                                if (offer.loanBuyOption != LoanBuyOption.NONE) add("${offer.loanBuyOption.label} ${ValuationEngine.formatEuroInt(offer.loanBuyFee)}")
                                 if (offer.exchangePlayerName.isNotBlank()) add("+ ${offer.exchangePlayerName} (${offer.exchangePlayerRating})")
                             }.joinToString(" • ")
                             if (detail.isNotBlank()) Text(detail, fontSize = 10.sp, color = BroadcastCyan)
                         }
-                        StatPill("${offer.offeredFee} م", ChampionGold, ChampionGoldDark)
+                        StatPill(ValuationEngine.formatEuro(exactFee), ChampionGold, ChampionGoldDark)
                         Button(
                             onClick = { onAccept(offer.id) },
                             colors = ButtonDefaults.buttonColors(containerColor = PitchEmeraldDeep, contentColor = Color.White),
@@ -247,12 +265,12 @@ fun IncomingOffersDeepTab(
                             modifier = Modifier.height(48.dp).testTag("accept_offer_${offer.id}"),
                         ) { Text("قبول", style = MaterialTheme.typography.labelLarge) }
                         OutlinedButton(
-                            onClick = { onCounter(offer.id) },
+                            onClick = { counteringOffer = offer },
                             border = BorderStroke(1.dp, BroadcastCyan),
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = BroadcastCyan),
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier.height(48.dp).testTag("counter_offer_${offer.id}"),
-                        ) { Text("+2م", style = MaterialTheme.typography.labelLarge) }
+                        ) { Text("مضاد", style = MaterialTheme.typography.labelLarge) }
                         OutlinedButton(
                             onClick = { onReject(offer.id) },
                             border = BorderStroke(1.dp, AlertCrimson.copy(alpha = 0.8f)),
@@ -264,6 +282,55 @@ fun IncomingOffersDeepTab(
                 }
             }
         }
+    }
+
+    counteringOffer?.let { offer ->
+        val currentFee = if (offer.offeredFeeMillions > 0.0) offer.offeredFeeMillions else offer.offeredFee.toDouble()
+        val minVal = (currentFee * 1.05).coerceAtLeast(0.05)
+        val maxVal = (currentFee * 1.85).coerceAtLeast(minVal + 0.5)
+        var counterFee by remember(offer.id) { mutableDoubleStateOf((currentFee * 1.18).coerceIn(minVal, maxVal)) }
+        AlertDialog(
+            onDismissRequest = { counteringOffer = null },
+            containerColor = MidnightPitch,
+            title = { Text("عرض مضاد — ${offer.buyerClubName}", color = BroadcastCyan) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "${offer.playerName} • العرض الحالي: ${ValuationEngine.formatEuro(currentFee)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary,
+                    )
+                    Text(
+                        text = "المبلغ المطلوب: ${ValuationEngine.formatEuro(counterFee)}",
+                        fontFamily = ReadexProFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 18.sp,
+                        color = ChampionGold,
+                    )
+                    Slider(
+                        value = counterFee.toFloat(),
+                        onValueChange = { counterFee = it.toDouble() },
+                        valueRange = minVal.toFloat()..maxVal.toFloat(),
+                        colors = SliderDefaults.colors(thumbColor = ChampionGold, activeTrackColor = BroadcastCyan),
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onCounterCustom(offer.id, counterFee)
+                        counteringOffer = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = PitchEmeraldDeep, contentColor = Color.White),
+                    modifier = Modifier.height(48.dp).testTag("confirm_counter_offer_btn"),
+                ) { Text("إرسال العرض المضاد") }
+            },
+            dismissButton = {
+                TextButton(onClick = { counteringOffer = null }, modifier = Modifier.height(48.dp)) {
+                    Text("إلغاء", color = TextSecondary)
+                }
+            },
+        )
     }
 }
 

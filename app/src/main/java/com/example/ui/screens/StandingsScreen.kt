@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -16,6 +17,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -64,24 +67,73 @@ import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.VoidNavy
 
+private enum class StandingsSortCol(val label: String) {
+    POINTS("نقاط"),
+    DIFF("فرق"),
+    GF("له"),
+    GA("عليه"),
+    WINS("ف"),
+    DRAWS("ت"),
+    LOSSES("خ"),
+    PLAYED("لعب"),
+    NAME("الفريق"),
+}
+
+private enum class StandingsZoneFilter(val label: String) {
+    ALL("الكل"),
+    TOP4("القمة (1-4)"),
+    MID("الوسط"),
+    BOTTOM("مناطق الهبوط"),
+}
+
 @Composable
 fun StandingsScreen(
     game: GameState,
     subTab: Int,
     onSelectSubTab: (Int) -> Unit,
+    onOpenClubProfile: (String) -> Unit = {},
+    onOpenCompetitionProfile: (String) -> Unit = {},
+    onOpenMyPlayer: (Int) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val ranked = remember(game.teams) { GameEngine.standings(game) }
+    val rankMap = remember(ranked) { ranked.mapIndexed { idx, t -> t.id to (idx + 1) }.toMap() }
+    var sortCol by remember { mutableStateOf(StandingsSortCol.POINTS) }
+    var sortAsc by remember { mutableStateOf(false) }
+    var zoneFilter by remember { mutableStateOf(StandingsZoneFilter.ALL) }
     var onlyMineScorers by remember { mutableStateOf(false) }
+
+    val filteredSortedRows = remember(ranked, sortCol, sortAsc, zoneFilter) {
+        val total = ranked.size
+        val filtered = when (zoneFilter) {
+            StandingsZoneFilter.ALL -> ranked
+            StandingsZoneFilter.TOP4 -> ranked.take(4)
+            StandingsZoneFilter.MID -> ranked.drop(4).dropLast(3.coerceAtMost((total - 4).coerceAtLeast(0)))
+            StandingsZoneFilter.BOTTOM -> ranked.takeLast(3.coerceAtMost(total))
+        }
+        val base = when (sortCol) {
+            StandingsSortCol.POINTS -> filtered.sortedWith(compareByDescending<Team> { it.points }.thenByDescending { it.goalDiff }.thenByDescending { it.goalsFor })
+            StandingsSortCol.DIFF -> filtered.sortedByDescending { it.goalDiff }
+            StandingsSortCol.GF -> filtered.sortedByDescending { it.goalsFor }
+            StandingsSortCol.GA -> filtered.sortedBy { it.goalsAgainst }
+            StandingsSortCol.WINS -> filtered.sortedByDescending { it.wins }
+            StandingsSortCol.DRAWS -> filtered.sortedByDescending { it.draws }
+            StandingsSortCol.LOSSES -> filtered.sortedByDescending { it.losses }
+            StandingsSortCol.PLAYED -> filtered.sortedByDescending { it.played }
+            StandingsSortCol.NAME -> filtered.sortedBy { it.club }
+        }
+        if (sortAsc) base.reversed() else base
+    }
+
     val scorers = remember(game.teams, onlyMineScorers) {
-        GameEngine.topScorers(game, onlyMine = onlyMineScorers, limit = 20)
+        GameEngine.topScorers(game, onlyMine = onlyMineScorers, limit = 25)
     }
 
     Column(
         modifier = modifier
             .fillMaxSize()
             .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         // Header + Sub-tabs
         Row(
@@ -89,14 +141,19 @@ fun StandingsScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column {
+            Column(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable { onOpenCompetitionProfile("comp:league") }
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
+            ) {
                 Text(
                     text = if (subTab == 0) "جدول الترتيب" else "هدافين الدوري",
                     style = MaterialTheme.typography.headlineMedium,
                     color = TextPrimary,
                 )
                 Text(
-                    text = "${game.leagueName}  •  الموسم ${game.season}  •  الجولة ${game.round}/${game.totalRounds}",
+                    text = "${game.leagueName} ‹  •  الموسم ${game.season}  •  الجولة ${game.round}/${game.totalRounds}",
                     style = MaterialTheme.typography.bodySmall,
                     color = PitchEmerald,
                 )
@@ -130,150 +187,183 @@ fun StandingsScreen(
         }
 
         if (subTab == 0) {
+            // Zone Filter Chips
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(StandingsZoneFilter.entries) { zf ->
+                    FilterToggleChip(
+                        text = zf.label,
+                        active = zf == zoneFilter,
+                        onClick = { zoneFilter = zf },
+                        modifier = Modifier.testTag("standings_filter_${zf.name}"),
+                    )
+                }
+            }
+
             LeagueTableView(
-                rows = ranked,
+                rows = filteredSortedRows,
+                rankMap = rankMap,
+                totalCount = ranked.size,
                 myTeamId = game.myTeam.id,
+                sortCol = sortCol,
+                sortAsc = sortAsc,
+                onToggleSort = { col ->
+                    if (sortCol == col) sortAsc = !sortAsc
+                    else {
+                        sortCol = col
+                        sortAsc = false
+                    }
+                },
+                onOpenClubProfile = onOpenClubProfile,
                 modifier = Modifier.weight(1f),
             )
         } else {
             ScorersListView(
+                game = game,
                 scorers = scorers,
+                onOpenClubProfile = onOpenClubProfile,
+                onOpenMyPlayer = onOpenMyPlayer,
                 modifier = Modifier.weight(1f),
             )
         }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun LeagueTableView(
     rows: List<Team>,
+    rankMap: Map<Int, Int>,
+    totalCount: Int,
     myTeamId: Int,
+    sortCol: StandingsSortCol,
+    sortAsc: Boolean,
+    onToggleSort: (StandingsSortCol) -> Unit,
+    onOpenClubProfile: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     TacticalCard(
         containerColor = MidnightPitch.copy(alpha = 0.88f),
         modifier = modifier.fillMaxWidth(),
     ) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            // Table Header
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(PitchEmeraldDeep.copy(alpha = 0.85f))
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                TableCell("#", Modifier.width(38.dp), Color.White, FontWeight.Bold)
-                Spacer(modifier = Modifier.width(40.dp))
-                Text(
-                    text = "الفريق",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = Color.White,
-                    modifier = Modifier.weight(1f),
-                )
-                TableCell("لعب", Modifier.width(48.dp), Color.White, FontWeight.Bold)
-                TableCell("ف", Modifier.width(40.dp), Color.White, FontWeight.Bold)
-                TableCell("ت", Modifier.width(40.dp), Color.White, FontWeight.Bold)
-                TableCell("خ", Modifier.width(40.dp), Color.White, FontWeight.Bold)
-                TableCell("له", Modifier.width(44.dp), Color.White, FontWeight.Bold)
-                TableCell("عليه", Modifier.width(48.dp), Color.White, FontWeight.Bold)
-                TableCell("فرق", Modifier.width(54.dp), Color.White, FontWeight.Bold)
-                TableCell("نقاط", Modifier.width(62.dp), ChampionGold, FontWeight.Bold)
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            // Sticky Sortable Header
+            stickyHeader {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(PitchEmeraldDeep)
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TableCell("#", Modifier.width(36.dp), Color.White, FontWeight.Bold)
+                    Spacer(modifier = Modifier.width(34.dp))
+                    SortableHeaderCell("الفريق", StandingsSortCol.NAME, sortCol, sortAsc, onToggleSort, Modifier.weight(1f), TextAlign.Start)
+                    SortableHeaderCell("لعب", StandingsSortCol.PLAYED, sortCol, sortAsc, onToggleSort, Modifier.width(48.dp))
+                    SortableHeaderCell("ف", StandingsSortCol.WINS, sortCol, sortAsc, onToggleSort, Modifier.width(40.dp))
+                    SortableHeaderCell("ت", StandingsSortCol.DRAWS, sortCol, sortAsc, onToggleSort, Modifier.width(40.dp))
+                    SortableHeaderCell("خ", StandingsSortCol.LOSSES, sortCol, sortAsc, onToggleSort, Modifier.width(40.dp))
+                    SortableHeaderCell("له", StandingsSortCol.GF, sortCol, sortAsc, onToggleSort, Modifier.width(44.dp))
+                    SortableHeaderCell("عليه", StandingsSortCol.GA, sortCol, sortAsc, onToggleSort, Modifier.width(48.dp))
+                    SortableHeaderCell("فرق", StandingsSortCol.DIFF, sortCol, sortAsc, onToggleSort, Modifier.width(50.dp))
+                    SortableHeaderCell("نقاط", StandingsSortCol.POINTS, sortCol, sortAsc, onToggleSort, Modifier.width(58.dp), defaultColor = ChampionGold)
+                }
             }
 
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                itemsIndexed(rows, key = { _, t -> t.id }) { index, team ->
-                    val isMine = team.id == myTeamId
-                    val zoneColor = when {
-                        index == 0 -> ChampionGold
-                        index < 4 -> BroadcastCyan
-                        else -> TextSecondary
-                    }
-                    val rowBg = when {
-                        isMine -> PitchEmeraldDark
-                        index % 2 == 0 -> CardSurface.copy(alpha = 0.78f)
-                        else -> CardSurfaceAlt.copy(alpha = 0.78f)
-                    }
-                    val diff = team.goalDiff
-                    val diffColor = when {
-                        diff > 0 -> PitchEmerald
-                        diff < 0 -> AlertCrimson
-                        else -> TextSecondary
-                    }
+            itemsIndexed(rows, key = { _, t -> t.id }) { _, team ->
+                val actualRank = rankMap[team.id] ?: 1
+                val isMine = team.id == myTeamId
+                val zoneColor = when {
+                    actualRank == 1 -> ChampionGold
+                    actualRank <= 4 -> BroadcastCyan
+                    actualRank > totalCount - 3 -> AlertCrimson
+                    else -> TextSecondary
+                }
+                val rowBg = when {
+                    isMine -> PitchEmeraldDark
+                    actualRank % 2 == 0 -> CardSurface.copy(alpha = 0.78f)
+                    else -> CardSurfaceAlt.copy(alpha = 0.78f)
+                }
+                val diff = team.goalDiff
+                val diffColor = when {
+                    diff > 0 -> PitchEmerald
+                    diff < 0 -> AlertCrimson
+                    else -> TextSecondary
+                }
 
-                    Row(
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(rowBg)
+                        .border(
+                            width = if (isMine) 1.5.dp else 0.dp,
+                            color = if (isMine) PitchEmerald else Color.Transparent,
+                            shape = RoundedCornerShape(10.dp),
+                        )
+                        .clickable { onOpenClubProfile("l:${team.id}") }
+                        .padding(horizontal = 8.dp, vertical = 10.dp)
+                        .testTag("standing_row_${team.id}"),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 8.dp, vertical = 2.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(rowBg)
-                            .border(
-                                width = if (isMine) 1.5.dp else 0.dp,
-                                color = if (isMine) PitchEmerald else Color.Transparent,
-                                shape = RoundedCornerShape(10.dp),
-                            )
-                            .padding(horizontal = 8.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                            .width(36.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(VoidNavy.copy(alpha = 0.8f))
+                            .padding(vertical = 3.dp),
                     ) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .width(38.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(VoidNavy.copy(alpha = 0.8f))
-                                .padding(vertical = 3.dp),
-                        ) {
-                            Text(
-                                text = "${index + 1}",
-                                fontFamily = ReadexProFontFamily,
-                                fontWeight = FontWeight.Bold,
-                                color = zoneColor,
-                                fontSize = 13.sp,
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        ClubCrestOrLogo(
-                            clubIndex = team.id,
-                            clubColorHex = team.colorHex,
-                            clubName = team.club,
-                            logoUrl = team.logoUrl,
-                            size = 28.dp,
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = team.club,
-                            style = MaterialTheme.typography.titleSmall,
-                            color = if (isMine) PitchEmerald else TextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
+                            text = "$actualRank",
+                            fontFamily = ReadexProFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            color = zoneColor,
+                            fontSize = 13.sp,
                         )
-                        TableCell("${team.played}", Modifier.width(48.dp), TextSecondary)
-                        TableCell("${team.wins}", Modifier.width(40.dp), TextPrimary)
-                        TableCell("${team.draws}", Modifier.width(40.dp), TextSecondary)
-                        TableCell("${team.losses}", Modifier.width(40.dp), TextSecondary)
-                        TableCell("${team.goalsFor}", Modifier.width(44.dp), TextSecondary)
-                        TableCell("${team.goalsAgainst}", Modifier.width(48.dp), TextSecondary)
-                        TableCell(if (diff > 0) "+$diff" else "$diff", Modifier.width(54.dp), diffColor, FontWeight.SemiBold)
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .width(62.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(VoidNavy.copy(alpha = 0.85f))
-                                .padding(vertical = 3.dp),
-                        ) {
-                            Text(
-                                text = "${team.points}",
-                                fontFamily = ReadexProFontFamily,
-                                fontWeight = FontWeight.Bold,
-                                color = ChampionGold,
-                                fontSize = 15.sp,
-                            )
-                        }
+                    }
+                    Spacer(modifier = Modifier.width(6.dp))
+                    ClubCrestOrLogo(
+                        clubIndex = team.id,
+                        clubColorHex = team.colorHex,
+                        clubName = team.club,
+                        logoUrl = team.logoUrl,
+                        size = 28.dp,
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = team.club,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = if (isMine) PitchEmerald else TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TableCell("${team.played}", Modifier.width(48.dp), TextSecondary)
+                    TableCell("${team.wins}", Modifier.width(40.dp), TextPrimary)
+                    TableCell("${team.draws}", Modifier.width(40.dp), TextSecondary)
+                    TableCell("${team.losses}", Modifier.width(40.dp), TextSecondary)
+                    TableCell("${team.goalsFor}", Modifier.width(44.dp), TextSecondary)
+                    TableCell("${team.goalsAgainst}", Modifier.width(48.dp), TextSecondary)
+                    TableCell(if (diff > 0) "+$diff" else "$diff", Modifier.width(50.dp), diffColor, FontWeight.SemiBold)
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .width(58.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(VoidNavy.copy(alpha = 0.85f))
+                            .padding(vertical = 3.dp),
+                    ) {
+                        Text(
+                            text = "${team.points}",
+                            fontFamily = ReadexProFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            color = ChampionGold,
+                            fontSize = 15.sp,
+                        )
                     }
                 }
             }
@@ -282,8 +372,43 @@ private fun LeagueTableView(
 }
 
 @Composable
+private fun SortableHeaderCell(
+    label: String,
+    col: StandingsSortCol,
+    activeCol: StandingsSortCol,
+    sortAsc: Boolean,
+    onClick: (StandingsSortCol) -> Unit,
+    modifier: Modifier,
+    align: TextAlign = TextAlign.Center,
+    defaultColor: Color = Color.White,
+) {
+    val active = col == activeCol
+    val arrow = if (active) (if (sortAsc) " ▲" else " ▼") else ""
+    Box(
+        contentAlignment = if (align == TextAlign.Start) Alignment.CenterStart else Alignment.Center,
+        modifier = modifier
+            .height(48.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .clickable { onClick(col) }
+            .testTag("standings_sort_${col.name}"),
+    ) {
+        Text(
+            text = "$label$arrow",
+            fontFamily = ReadexProFontFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = 11.sp,
+            color = if (active) ChampionGold else defaultColor,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
 private fun ScorersListView(
+    game: GameState,
     scorers: List<ScorerEntry>,
+    onOpenClubProfile: (String) -> Unit,
+    onOpenMyPlayer: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     TacticalCard(
@@ -324,6 +449,9 @@ private fun ScorersListView(
                         2 -> BronzeMedal
                         else -> if (item.isMine) PitchEmerald else CardStroke
                     }
+                    val clubTeam = game.teams.firstOrNull { it.club == item.clubName }
+                    val myIdx = if (item.isMine) game.myTeam.players.indexOfFirst { it.name == item.playerName } else -1
+
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -334,6 +462,10 @@ private fun ScorersListView(
                                 color = medalColor.copy(alpha = if (index < 3) 0.9f else 0.45f),
                                 shape = RoundedCornerShape(12.dp),
                             )
+                            .clickable {
+                                if (myIdx >= 0) onOpenMyPlayer(myIdx)
+                                else if (clubTeam != null) onOpenClubProfile("l:${clubTeam.id}")
+                            }
                             .padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -376,6 +508,9 @@ private fun ScorersListView(
                                     text = item.clubName,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = if (item.isMine) PitchEmerald else TextSecondary,
+                                    modifier = Modifier.clickable {
+                                        if (clubTeam != null) onOpenClubProfile("l:${clubTeam.id}")
+                                    },
                                 )
                                 Text("•", color = TextSecondary, fontSize = 10.sp)
                                 Text(

@@ -42,6 +42,12 @@ import com.example.data.model.LoanBuyOption
 import com.example.data.model.PendingTransfer
 import com.example.data.model.PlayerContractTerms
 import com.example.data.model.ScoutingAssignment
+import com.example.data.model.MarketAgeFilter
+import com.example.data.model.MarketFilters
+import com.example.data.model.MarketScope
+import com.example.data.model.MarketSortBy
+import com.example.data.model.MarketStatusFilter
+import com.example.data.model.SavedMarketFilter
 import com.example.data.model.SquadRole
 import com.example.data.model.AgentRelationship
 import com.example.data.model.ClubDebt
@@ -67,6 +73,13 @@ import com.example.data.model.LeadershipTier
 import com.example.data.model.MentoringGroup
 import com.example.data.model.PlayerFriendship
 import com.example.data.model.PlayerPromise
+import com.example.data.model.PromotionImpactSummary
+import com.example.data.model.PyramidClubRow
+import com.example.data.model.PyramidDivisionHistory
+import com.example.data.model.PyramidDivisionState
+import com.example.data.model.ClubWorldCupState
+import com.example.data.model.CompetitionRegistration
+import com.example.data.model.LeagueCupState
 import com.example.data.model.PromiseKind
 import com.example.data.model.PromiseStatus
 import com.example.data.model.SocialClique
@@ -344,6 +357,9 @@ class SaveRepository(private val context: Context) {
                     put("epn", o.exchangePlayerName)
                     put("epr", o.exchangePlayerRating)
                     put("rc", o.roundCount)
+                    put("feem", o.offeredFeeMillions)
+                    put("dur", o.durationMatches)
+                    put("mpt", o.minPlayingTimePct)
                 })
             }
         })
@@ -555,6 +571,42 @@ class SaveRepository(private val context: Context) {
         put("ffp_pts", s.ffpPointsDeducted)
         put("ffp_note", s.ffpLastNote)
         put("dl_alert_r", s.lastDeadlineDayAlertRound)
+        put("p_ver", s.pricingVersion)
+        put("tr_bud", s.transferBudgetMillions)
+        put("wg_bud", s.wageBudgetMillions)
+        put("saved_filters", JSONArray().apply {
+            s.savedMarketFilters.take(15).forEach { sf ->
+                val f = sf.filters
+                put(JSONObject().apply {
+                    put("id", sf.id)
+                    put("n", sf.name)
+                    put("sc", f.scope.name)
+                    put("lg", f.leagueFilter)
+                    put("cl", f.clubFilter)
+                    put("gr", f.groupFilter)
+                    put("pos", f.positionFilter)
+                    put("nat", f.nationalityFilter)
+                    put("af", f.ageFilter.name)
+                    put("mina", f.minAge)
+                    put("maxa", f.maxAge)
+                    put("minv", f.minValueMillions)
+                    put("maxv", f.maxValueMillions)
+                    put("maxw", f.maxWageMillions)
+                    put("minr", f.minRating)
+                    put("minp", f.minPotential)
+                    put("con", f.contractExpiryMaxYears)
+                    put("ft", f.preferredFootFilter)
+                    put("minh", f.minHeightCm)
+                    put("maxh", f.maxHeightCm)
+                    put("st", f.statusFilter.name)
+                    put("ak", f.attrKey)
+                    put("av", f.minAttrValue)
+                    put("imc", f.includeMyClub)
+                    put("sb", f.sortBy.name)
+                    put("sa", f.sortAsc)
+                })
+            }
+        })
         put("econ_tot", JSONObject().apply {
             val e = s.financeTotals
             put("ti", e.ticketIncome.toDouble())
@@ -928,6 +980,14 @@ class SaveRepository(private val context: Context) {
         put("amt", p.adaptationTotal)
         put("amo", p.adaptationOrigin)
         put("rwd", p.relegationWageDropPct)
+        put("ap", p.askingPriceMillions)
+        put("ll", p.isLoanListed)
+        put("ld", p.loanDurationMatches)
+        put("lws", p.loanWageSplitPct)
+        put("lbo", p.loanBuyOption.name)
+        put("lbf", p.loanBuyFeeMillions)
+        put("lmp", p.loanMinPlayingTimePct)
+        put("wtl", p.wantsToLeave)
         put("chist", JSONArray().apply {
             p.careerHistory.take(12).forEach { ce ->
                 put(JSONObject().apply {
@@ -1001,6 +1061,14 @@ class SaveRepository(private val context: Context) {
             adaptationTotal = pj.optInt("amt", 0),
             adaptationOrigin = pj.optString("amo", ""),
             relegationWageDropPct = pj.optInt("rwd", 0),
+            askingPriceMillions = pj.optDouble("ap", 0.0),
+            isLoanListed = pj.optBoolean("ll", false),
+            loanDurationMatches = pj.optInt("ld", 14),
+            loanWageSplitPct = pj.optInt("lws", 50),
+            loanBuyOption = runCatching { LoanBuyOption.valueOf(pj.optString("lbo", LoanBuyOption.NONE.name)) }.getOrDefault(LoanBuyOption.NONE),
+            loanBuyFeeMillions = pj.optDouble("lbf", 0.0),
+            loanMinPlayingTimePct = pj.optInt("lmp", 50),
+            wantsToLeave = pj.optBoolean("wtl", false),
             careerHistory = buildList {
                 pj.optJSONArray("chist")?.let { arr ->
                     for (i in 0 until arr.length()) {
@@ -1196,6 +1264,9 @@ class SaveRepository(private val context: Context) {
                         exchangePlayerName = oo.optString("epn", ""),
                         exchangePlayerRating = oo.optInt("epr", 0),
                         roundCount = oo.optInt("rc", 0),
+                        offeredFeeMillions = oo.optDouble("feem", 0.0),
+                        durationMatches = oo.optInt("dur", 14),
+                        minPlayingTimePct = oo.optInt("mpt", 50),
                     )
                 )
             }
@@ -1779,6 +1850,43 @@ class SaveRepository(private val context: Context) {
                     injuriesPrevented = mc.optInt("prev", 0),
                 )
             },
+            transferBudgetMillions = j.optDouble("tr_bud", 0.0),
+            wageBudgetMillions = j.optDouble("wg_bud", 0.0),
+            pricingVersion = j.optInt("p_ver", 0),
+            savedMarketFilters = buildList {
+                j.optJSONArray("saved_filters")?.let { arr ->
+                    for (i in 0 until arr.length()) {
+                        val o = arr.optJSONObject(i) ?: continue
+                        val mf = MarketFilters(
+                            scope = runCatching { MarketScope.valueOf(o.optString("sc", MarketScope.ALL.name)) }.getOrDefault(MarketScope.ALL),
+                            leagueFilter = o.optString("lg", "الكل"),
+                            clubFilter = o.optString("cl", "الكل"),
+                            groupFilter = o.optString("gr", "الكل"),
+                            positionFilter = o.optString("pos", "الكل"),
+                            nationalityFilter = o.optString("nat", "الكل"),
+                            ageFilter = runCatching { MarketAgeFilter.valueOf(o.optString("af", MarketAgeFilter.ALL.name)) }.getOrDefault(MarketAgeFilter.ALL),
+                            minAge = o.optInt("mina", 16),
+                            maxAge = o.optInt("maxa", 45),
+                            minValueMillions = o.optDouble("minv", 0.0),
+                            maxValueMillions = o.optDouble("maxv", 250.0),
+                            maxWageMillions = o.optDouble("maxw", 50.0),
+                            minRating = o.optInt("minr", 45),
+                            minPotential = o.optInt("minp", 45),
+                            contractExpiryMaxYears = o.optInt("con", 5),
+                            preferredFootFilter = o.optString("ft", "الكل"),
+                            minHeightCm = o.optInt("minh", 155),
+                            maxHeightCm = o.optInt("maxh", 210),
+                            statusFilter = runCatching { MarketStatusFilter.valueOf(o.optString("st", MarketStatusFilter.ALL.name)) }.getOrDefault(MarketStatusFilter.ALL),
+                            attrKey = o.optString("ak", "الكل"),
+                            minAttrValue = o.optInt("av", 0),
+                            includeMyClub = o.optBoolean("imc", true),
+                            sortBy = runCatching { MarketSortBy.valueOf(o.optString("sb", MarketSortBy.RATING.name)) }.getOrDefault(MarketSortBy.RATING),
+                            sortAsc = o.optBoolean("sa", false),
+                        )
+                        add(SavedMarketFilter(id = o.optString("id", "sf_$i"), name = o.optString("n", "فلتر محفوظ"), filters = mf))
+                    }
+                }
+            },
         )
     }
 
@@ -1792,6 +1900,9 @@ class SaveRepository(private val context: Context) {
         put("p", f.played)
         put("w", f.winnerName)
         put("m", f.isMyMatch)
+        put("et", f.wentToExtraTime)
+        put("ps", f.penaltiesSummary)
+        put("lg", f.legInfo)
     }
 
     private fun decodeFixture(j: JSONObject): CupFixture = CupFixture(
@@ -1804,6 +1915,9 @@ class SaveRepository(private val context: Context) {
         played = j.optBoolean("p", false),
         winnerName = j.optString("w"),
         isMyMatch = j.optBoolean("m", false),
+        wentToExtraTime = j.optBoolean("et", false),
+        penaltiesSummary = j.optString("ps", ""),
+        legInfo = j.optString("lg", ""),
     )
 
     private fun encodeCompetitions(c: CompetitionsState): JSONObject = JSONObject().apply {
@@ -1864,6 +1978,112 @@ class SaveRepository(private val context: Context) {
             put("pl", c.nationalTeam.played)
             put("cu", JSONArray(c.nationalTeam.calledUpNames))
             put("rr", JSONArray(c.nationalTeam.recentResults))
+        })
+        // Phase 2 League Pyramid
+        put("pver", c.pyramidVersion)
+        put("pcc", c.pyramidCountryCode)
+        put("pbr", JSONArray(c.lastPlayoffBracket))
+        c.lastPromotionSummary?.let { ps ->
+            put("psum", JSONObject().apply {
+                put("ip", ps.isPromotion)
+                put("ot", ps.oldTier)
+                put("nt", ps.newTier)
+                put("ol", ps.oldLeagueName)
+                put("nl", ps.newLeagueName)
+                put("tv", ps.tvChangePct)
+                put("sp", ps.sponsorChangePct)
+                put("tb", ps.transferBudgetDeltaMillions)
+                put("wb", ps.wageBudgetDeltaMillions)
+                put("rd", ps.reputationDelta)
+                put("md", ps.moraleDelta)
+                put("wl", JSONArray(ps.playersWantingLeave))
+                put("sm", ps.summary)
+            })
+        }
+        put("pdiv", JSONArray().apply {
+            c.pyramidDivisions.forEach { d ->
+                put(JSONObject().apply {
+                    put("sl", d.slug)
+                    put("nm", d.name)
+                    put("tr", d.tier)
+                    put("etc", d.expectedTeamCount)
+                    put("pr", d.playedRounds)
+                    put("ttr", d.totalRounds)
+                    put("tsn", d.topScorerName)
+                    put("tsc", d.topScorerClub)
+                    put("tsg", d.topScorerGoals)
+                    put("ver", d.isVerifiedStructure)
+                    put("rn", d.ruleNote)
+                    put("lr", JSONArray(d.lastResults))
+                    put("tb", JSONArray().apply {
+                        d.table.forEach { r ->
+                            put(JSONObject().apply {
+                                put("c", r.clubName)
+                                put("rt", r.rating)
+                                put("p", r.played)
+                                put("w", r.wins)
+                                put("d", r.draws)
+                                put("l", r.losses)
+                                put("gf", r.gf)
+                                put("ga", r.ga)
+                                put("pts", r.points)
+                                put("col", r.colorHex)
+                                put("rs", r.isRealSource)
+                            })
+                        }
+                    })
+                    put("hs", JSONArray().apply {
+                        d.history.forEach { h ->
+                            put(JSONObject().apply {
+                                put("s", h.season)
+                                put("ch", h.champion)
+                                put("pm", JSONArray(h.promoted))
+                                put("rg", JSONArray(h.relegated))
+                                put("pw", h.playoffWinner)
+                                put("ts", h.topScorer)
+                                put("tg", h.topScorerGoals)
+                            })
+                        }
+                    })
+                })
+            }
+        })
+        // Phase 3 Competitions, League Cup, CWC, Registration & Calendar
+        put("ctier", c.continentalTier)
+        put("cfmt", c.continentalFormat)
+        put("cscp", c.continentalSuperCupPlayed)
+        put("cscw", c.continentalSuperCupWinner)
+        put("qnc", c.qualifiedNextContinental)
+        put("peids", JSONArray(c.postponedEventIds))
+        put("sfr", JSONArray(c.scheduledFriendlies))
+        put("lgcup", JSONObject().apply {
+            put("n", c.leagueCup.name)
+            put("en", c.leagueCup.enabled)
+            put("ri", c.leagueCup.roundIndex)
+            put("ch", c.leagueCup.championName)
+            put("el", c.leagueCup.eliminated)
+            put("fx", JSONArray().apply { c.leagueCup.fixtures.forEach { put(encodeFixture(it)) } })
+        })
+        put("cwc", JSONObject().apply {
+            put("ny", c.clubWorldCup.nextYear)
+            put("act", c.clubWorldCup.activeThisSeason)
+            put("st", c.clubWorldCup.stage)
+            put("w", c.clubWorldCup.winnerName)
+            put("qc", JSONArray(c.clubWorldCup.qualifiedClubs))
+            put("fx", JSONArray().apply { c.clubWorldCup.fixtures.forEach { put(encodeFixture(it)) } })
+        })
+        put("regs", JSONArray().apply {
+            c.registrations.forEach { r ->
+                put(JSONObject().apply {
+                    put("k", r.competitionKey)
+                    put("n", r.competitionName)
+                    put("mp", r.maxPlayers)
+                    put("mf", r.maxForeign)
+                    put("dr", r.deadlineRound)
+                    put("lk", r.isLocked)
+                    put("ids", JSONArray(r.registeredPlayerIds))
+                })
+            }
         })
     }
 
@@ -1945,6 +2165,150 @@ class SaveRepository(private val context: Context) {
             playoffPending = j.optBoolean("pp", false),
             playoffOpponent = j.optString("po"),
             trophies = j.optJSONArray("tr").toStringList(),
+            pyramidVersion = j.optInt("pver", 0),
+            pyramidCountryCode = j.optString("pcc", ""),
+            lastPlayoffBracket = j.optJSONArray("pbr").toStringList(),
+            lastPromotionSummary = j.optJSONObject("psum")?.let { ps ->
+                PromotionImpactSummary(
+                    isPromotion = ps.optBoolean("ip", true),
+                    oldTier = ps.optInt("ot", 2),
+                    newTier = ps.optInt("nt", 1),
+                    oldLeagueName = ps.optString("ol"),
+                    newLeagueName = ps.optString("nl"),
+                    tvChangePct = ps.optInt("tv", 0),
+                    sponsorChangePct = ps.optInt("sp", 0),
+                    transferBudgetDeltaMillions = ps.optDouble("tb", 0.0),
+                    wageBudgetDeltaMillions = ps.optDouble("wb", 0.0),
+                    reputationDelta = ps.optInt("rd", 0),
+                    moraleDelta = ps.optInt("md", 0),
+                    playersWantingLeave = ps.optJSONArray("wl").toStringList(),
+                    summary = ps.optString("sm"),
+                )
+            },
+            pyramidDivisions = buildList {
+                j.optJSONArray("pdiv")?.let { arr ->
+                    for (i in 0 until arr.length()) {
+                        val d = arr.optJSONObject(i) ?: continue
+                        val rows = buildList {
+                            d.optJSONArray("tb")?.let { tArr ->
+                                for (k in 0 until tArr.length()) {
+                                    val r = tArr.optJSONObject(k) ?: continue
+                                    add(
+                                        PyramidClubRow(
+                                            clubName = r.optString("c"),
+                                            rating = r.optInt("rt", 65),
+                                            played = r.optInt("p", 0),
+                                            wins = r.optInt("w", 0),
+                                            draws = r.optInt("d", 0),
+                                            losses = r.optInt("l", 0),
+                                            gf = r.optInt("gf", 0),
+                                            ga = r.optInt("ga", 0),
+                                            points = r.optInt("pts", 0),
+                                            colorHex = r.optLong("col", 0xFF39C6E6L),
+                                            isRealSource = r.optBoolean("rs", false),
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                        val hist = buildList {
+                            d.optJSONArray("hs")?.let { hArr ->
+                                for (k in 0 until hArr.length()) {
+                                    val h = hArr.optJSONObject(k) ?: continue
+                                    add(
+                                        PyramidDivisionHistory(
+                                            season = h.optInt("s", 1),
+                                            champion = h.optString("ch"),
+                                            promoted = h.optJSONArray("pm").toStringList(),
+                                            relegated = h.optJSONArray("rg").toStringList(),
+                                            playoffWinner = h.optString("pw"),
+                                            topScorer = h.optString("ts"),
+                                            topScorerGoals = h.optInt("tg", 0),
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                        add(
+                            PyramidDivisionState(
+                                slug = d.optString("sl"),
+                                name = d.optString("nm"),
+                                tier = d.optInt("tr", 1),
+                                expectedTeamCount = d.optInt("etc", 18),
+                                playedRounds = d.optInt("pr", 0),
+                                totalRounds = d.optInt("ttr", 34),
+                                table = rows,
+                                lastResults = d.optJSONArray("lr").toStringList(),
+                                topScorerName = d.optString("tsn"),
+                                topScorerClub = d.optString("tsc"),
+                                topScorerGoals = d.optInt("tsg", 0),
+                                history = hist,
+                                isVerifiedStructure = d.optBoolean("ver", false),
+                                ruleNote = d.optString("rn"),
+                            )
+                        )
+                    }
+                }
+            },
+            continentalTier = j.optInt("ctier", 1),
+            continentalFormat = j.optString("cfmt", "GROUPS"),
+            continentalSuperCupPlayed = j.optBoolean("cscp", false),
+            continentalSuperCupWinner = j.optString("cscw", ""),
+            qualifiedNextContinental = j.optString("qnc", ""),
+            postponedEventIds = j.optJSONArray("peids").toStringList(),
+            scheduledFriendlies = buildList {
+                j.optJSONArray("sfr")?.let { arr ->
+                    for (i in 0 until arr.length()) add(arr.optInt(i))
+                }
+            },
+            leagueCup = j.optJSONObject("lgcup")?.let { lc ->
+                val fx = buildList {
+                    lc.optJSONArray("fx")?.let { arr ->
+                        for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { add(decodeFixture(it)) }
+                    }
+                }
+                LeagueCupState(
+                    name = lc.optString("n", "كأس الرابطة"),
+                    enabled = lc.optBoolean("en", false),
+                    roundIndex = lc.optInt("ri", 0),
+                    fixtures = fx,
+                    championName = lc.optString("ch"),
+                    eliminated = lc.optBoolean("el", false),
+                )
+            } ?: LeagueCupState(),
+            clubWorldCup = j.optJSONObject("cwc")?.let { cwc ->
+                val fx = buildList {
+                    cwc.optJSONArray("fx")?.let { arr ->
+                        for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { add(decodeFixture(it)) }
+                    }
+                }
+                ClubWorldCupState(
+                    nextYear = cwc.optInt("ny", 2029),
+                    activeThisSeason = cwc.optBoolean("act", false),
+                    stage = cwc.optString("st", "النسخة القادمة في 2029"),
+                    qualifiedClubs = cwc.optJSONArray("qc").toStringList(),
+                    fixtures = fx,
+                    winnerName = cwc.optString("w"),
+                )
+            } ?: ClubWorldCupState(),
+            registrations = buildList {
+                j.optJSONArray("regs")?.let { arr ->
+                    for (i in 0 until arr.length()) {
+                        val r = arr.optJSONObject(i) ?: continue
+                        add(
+                            CompetitionRegistration(
+                                competitionKey = r.optString("k"),
+                                competitionName = r.optString("n"),
+                                maxPlayers = r.optInt("mp", 25),
+                                maxForeign = r.optInt("mf", 5),
+                                registeredPlayerIds = r.optJSONArray("ids").toStringList(),
+                                deadlineRound = r.optInt("dr", 6),
+                                isLocked = r.optBoolean("lk", false),
+                            )
+                        )
+                    }
+                }
+            },
         )
     }
 

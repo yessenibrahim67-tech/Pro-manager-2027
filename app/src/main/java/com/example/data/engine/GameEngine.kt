@@ -66,11 +66,8 @@ object GameEngine {
             2 -> "الاتنين"
             else -> "يمين"
         }
-        val valueMillions = (((rating - 44).coerceAtLeast(1).toDouble().pow(2.0) / 14.0) *
-            if (age <= 22) 1.35 else if (age <= 27) 1.15 else 0.72)
-            .let { (it * 10.0).roundToInt() / 10.0 }
-            .coerceAtLeast(0.2)
-        return Player(
+        val pot = WorldCatalog.generatePotential(rating, age, "$name-$rating-$age")
+        val draft = Player(
             id = UUID.randomUUID().toString(),
             name = name,
             group = group,
@@ -88,10 +85,13 @@ object GameEngine {
             weightKg = weightKg,
             trait = trait,
             nationality = nation,
-            marketValueMillions = valueMillions,
-            potential = WorldCatalog.generatePotential(rating, age, "$name-$rating-$age"),
+            marketValueMillions = 0.0,
+            potential = pot,
             attributes = WorldCatalog.generateAttributes(posCode, rating, "$name-$posCode"),
         )
+        val estVal = ValuationEngine.calculatePlayerValueMillions(draft, leagueSlug, 68, 1)
+        val estWage = ValuationEngine.calculatePlayerWageMillions(draft, leagueSlug, 2, 68, 1)
+        return draft.copy(marketValueMillions = estVal, annualWage = estWage)
     }
 
     fun newGame(clubIndex: Int, random: Random = Random.Default): GameState {
@@ -127,26 +127,29 @@ object GameEngine {
             leagueSlug = "egy.1",
             news = listOf("الإدارة بترحب بيك. هدفك من الإدارة ظاهر في الصفحة الرئيسية."),
         )
-        return MedicalCentreEngine.ensureInitial(
-            DressingRoomEngine.ensureInitial(
-                LivingWorldEngine.ensureInitial(
-                    EconomyEngine.ensureEconomyInitialized(
-                        WorldTransferCatalog.ensureWorldClubs(
-                            ClubManagementEngine.ensureInitial(
-                                CompetitionsEngine.ensureInitial(
-                                    ensureInitialAcademy(ensureInitialInbox(assignObjective(state)), random),
+        return ValuationEngine.recalculateSavePricing(
+            MedicalCentreEngine.ensureInitial(
+                DressingRoomEngine.ensureInitial(
+                    LivingWorldEngine.ensureInitial(
+                        EconomyEngine.ensureEconomyInitialized(
+                            WorldTransferCatalog.ensureWorldClubs(
+                                ClubManagementEngine.ensureInitial(
+                                    CompetitionsEngine.ensureInitial(
+                                        ensureInitialAcademy(ensureInitialInbox(assignObjective(state)), random),
+                                        random,
+                                    ),
                                     random,
                                 ),
                                 random,
                             ),
-                            random,
+                            applyStartingBudget = true,
                         ),
-                        applyStartingBudget = true,
+                        random,
                     ),
                     random,
-                ),
-                random,
-            )
+                )
+            ),
+            force = true,
         )
     }
 
@@ -166,12 +169,14 @@ object GameEngine {
         )
     }
 
+    fun playerPriceDouble(player: Player, leagueSlug: String = "egy.1", clubRep: Int = 70): Double {
+        if (player.marketValueMillions > 0.0) return player.marketValueMillions
+        return ValuationEngine.calculatePlayerValueMillions(player, leagueSlug, clubRep, 1)
+    }
+
     fun playerPrice(player: Player): Int {
-        if (player.marketValueMillions > 0.0) {
-            return max(1, player.marketValueMillions.toInt())
-        }
-        val base = ((player.rating - 45).toDouble().pow(2.0) / 15.0).toInt()
-        return max(1, base + if (player.age < 24) 8 else 2)
+        val v = playerPriceDouble(player)
+        return max(1, v.roundToInt())
     }
 
     fun squadValue(team: Team): Int = team.players.sumOf { playerPrice(it) }
@@ -252,14 +257,7 @@ object GameEngine {
         )
     }
 
-    fun standings(state: GameState): List<Team> {
-        return state.teams.sortedWith(
-            compareByDescending<Team> { it.points }
-                .thenByDescending { it.goalDiff }
-                .thenByDescending { it.goalsFor }
-                .thenBy { it.club }
-        )
-    }
+    fun standings(state: GameState): List<Team> = LeaguePyramidEngine.standingsForLeague(state)
 
     fun topScorers(state: GameState, onlyMine: Boolean = false, limit: Int = 20): List<ScorerEntry> {
         val myId = state.myTeam.id
@@ -412,6 +410,18 @@ object GameEngine {
 
         val liveHome = MatchSimulationEngine.toLivePlayers(home, isMyTeam = mySide == 0, teamMorale = cleanState.morale)
         val liveAway = MatchSimulationEngine.toLivePlayers(away, isMyTeam = mySide == 1, teamMorale = cleanState.morale)
+        val atmosphere = MatchAtmosphereEngine.buildAtmosphere(cleanState, home, away, mySide, random)
+        val prePress = MatchAtmosphereEngine.buildPreMatchPressQuestions(
+            opponentName = rivalTeam.club,
+            isDerby = atmosphere.isDerby,
+            weather = atmosphere.weather,
+        )
+        val initialTempo = cleanState.tactics.buildUp.coerceIn(0, 3)
+        val initialWidth = when {
+            cleanState.tactics.attWidth <= 3 -> 0
+            cleanState.tactics.attWidth >= 7 -> 2
+            else -> 1
+        }
         val session = LiveMatchSession(
             roundNumber = cleanState.round + 1,
             homeTeamId = home.id,
@@ -442,6 +452,10 @@ object GameEngine {
             myTeamMoraleLive = cleanState.morale,
             homeBaseCaptainName = if (mySide == 0) cleanState.captainName else "",
             awayBaseCaptainName = if (mySide == 1) cleanState.captainName else "",
+            atmosphere = atmosphere,
+            preMatchPressQuestions = prePress,
+            liveTempoIndex = initialTempo,
+            liveWidthIndex = initialWidth,
         )
         return cleanState to session
     }
@@ -974,8 +988,9 @@ object GameEngine {
         val (worldState, worldNews) = LivingWorldEngine.onMatchdayTick(pendingState, nextRoundNum, random)
         val (dressingState, dressingNews) = DressingRoomEngine.onMatchdayTick(worldState, won, draw, nextRoundNum, random)
         val (medicalState, medicalNews) = MedicalCentreEngine.onMatchdayTick(dressingState, playedIds, nextRoundNum, random)
-        val nextState = medicalState.copy(
-            news = (medicalNews + dressingNews + worldNews + econNews + pendingNews + aiNews + scoutNews + medicalState.news).take(18)
+        val (pyramidState, pyramidNews) = LeaguePyramidEngine.simulateRoundTick(medicalState, nextRoundNum, random)
+        val nextState = pyramidState.copy(
+            news = (pyramidNews + medicalNews + dressingNews + worldNews + econNews + pendingNews + aiNews + scoutNews + pyramidState.news).take(18)
         ).let { ClubManagementEngine.refreshObjectives(it) }
 
         val pressQs = generatePressQuestions(
@@ -999,7 +1014,11 @@ object GameEngine {
             moraleDelta = moraleDelta,
             boardReviewNote = boardNote,
             lastGoalBanner = null,
+            varBannerText = null,
             pressQuestions = pressQs,
+            postMatchAnalysis = MatchAtmosphereEngine.buildPostMatchAnalysis(session),
+            fanReactionText = MatchAtmosphereEngine.buildFanReaction(session),
+            otherRoundHighlights = MatchAtmosphereEngine.buildOtherRoundHighlights(otherResults),
         )
         return nextState to finishedSession
     }
@@ -1142,9 +1161,14 @@ object GameEngine {
         val wasPromoted = nextTier < prevTier
         val wonLeague = myPos == 1
 
+        val oldLeagueName = state.leagueName
+        val nextSlug = compTransition.nextLeagueSlug.ifBlank { state.leagueSlug }
+        val nextLeagueName = compTransition.nextLeagueName.ifBlank { state.leagueName }
         // Remove lump-sum prize from direct money (now paid realistically via EconomyEngine.settleSeasonTransitionEconomy)
         money -= prize
         val preTransitionState = state.copy(
+            leagueSlug = nextSlug,
+            leagueName = nextLeagueName,
             teams = agedTeams,
             money = money,
             trust = trust,
@@ -1169,8 +1193,18 @@ object GameEngine {
             trophyWon = wonLeague,
             random = random,
         )
+        val tierImpactState = when {
+            wasPromoted -> LeaguePyramidEngine.applyPromotionImpact(econTransitioned, prevTier, nextTier, oldLeagueName, nextLeagueName)
+            wasRelegated -> LeaguePyramidEngine.applyRelegationWishes(econTransitioned, prevTier, nextTier, oldLeagueName, nextLeagueName)
+            else -> econTransitioned
+        }
+        val (pyramidTransitioned, pyramidSeasonNews) = LeaguePyramidEngine.onSeasonTransition(
+            state = tierImpactState,
+            completedSeason = state.season,
+            random = random,
+        )
         val (livingTransitioned, livingSeasonNews) = LivingWorldEngine.onSeasonTransition(
-            state = econTransitioned.copy(season = state.season),
+            state = pyramidTransitioned.copy(season = state.season),
             rankedIds = ranked.map { it.id },
             random = random,
         )
@@ -1180,7 +1214,7 @@ object GameEngine {
         val (activated, actNews) = TransferEngine.activatePendingTransfersIfWindowOpen(instSettled)
         val dressingSeason = DressingRoomEngine.onSeasonTransition(activated, myPos, random)
         val medicalSeason = MedicalCentreEngine.onSeasonTransition(dressingSeason)
-        return medicalSeason.copy(news = (livingSeasonNews + actNews + instNews + econSeasonNews + medicalSeason.news).take(18))
+        return medicalSeason.copy(news = (pyramidSeasonNews + livingSeasonNews + actNews + instNews + econSeasonNews + medicalSeason.news).take(18))
             .let { ClubManagementEngine.refreshObjectives(it) }
     }
 
@@ -2201,32 +2235,163 @@ object GameEngine {
         return state.copy(incomingOffers = listOf(offer))
     }
 
+    fun listPlayerForTransfer(state: GameState, playerId: String, askingPriceMillions: Double): Pair<GameState, String> {
+        val target = state.myTeam.players.firstOrNull { it.id == playerId } ?: return state to "اللاعب غير موجود"
+        val cleanAsk = askingPriceMillions.coerceIn(0.05, 220.0)
+        val updatedTeams = state.teams.map { t ->
+            if (t.id == state.myTeam.id) {
+                t.copy(players = t.players.map { p ->
+                    if (p.id == playerId) p.copy(isTransferListed = true, askingPriceMillions = cleanAsk, isUnhappy = p.isUnhappy || p.happiness < 55)
+                    else p
+                })
+            } else t
+        }
+        val msg = "تم إدراج ${shortName(target.name)} في قائمة الانتقالات بسعر مطلوب ${ValuationEngine.formatEuro(cleanAsk)}"
+        val withState = state.copy(teams = updatedTeams, news = (listOf("🏷️ $msg") + state.news).take(18))
+        // Immediately check if an interested AI club reacts with a realistic bid when window is open
+        val withOffer = if (withState.isTransferWindowOpen && withState.incomingOffers.none { it.playerId == playerId }) {
+            val aiOffer = TransferEngine.generateOfferForListedPlayer(withState, playerId, forceLoan = false)
+            if (aiOffer != null) withState.copy(incomingOffers = listOf(aiOffer) + withState.incomingOffers)
+            else withState
+        } else withState
+        val extra = if (withOffer.incomingOffers.size > withState.incomingOffers.size) " — وصلك عرض رسمي!" else ""
+        return withOffer to (msg + extra)
+    }
+
+    fun removePlayerFromTransferList(state: GameState, playerId: String): Pair<GameState, String> {
+        val target = state.myTeam.players.firstOrNull { it.id == playerId } ?: return state to "اللاعب غير موجود"
+        val updatedTeams = state.teams.map { t ->
+            if (t.id == state.myTeam.id) {
+                t.copy(players = t.players.map { p ->
+                    if (p.id == playerId) p.copy(isTransferListed = false, askingPriceMillions = 0.0) else p
+                })
+            } else t
+        }
+        val msg = "تمت إزالة ${shortName(target.name)} من قائمة الانتقالات"
+        return state.copy(teams = updatedTeams, news = (listOf("↩️ $msg") + state.news).take(18)) to msg
+    }
+
+    fun listPlayerForLoan(
+        state: GameState,
+        playerId: String,
+        durationMatches: Int,
+        wageSplitPct: Int,
+        buyOption: com.example.data.model.LoanBuyOption,
+        buyFeeMillions: Double,
+        minPlayingTimePct: Int,
+    ): Pair<GameState, String> {
+        val target = state.myTeam.players.firstOrNull { it.id == playerId } ?: return state to "اللاعب غير موجود"
+        val cleanDur = durationMatches.coerceIn(6, 30)
+        val cleanSplit = wageSplitPct.coerceIn(20, 100)
+        val cleanBuy = if (buyOption == com.example.data.model.LoanBuyOption.NONE) 0.0 else buyFeeMillions.coerceIn(0.05, 180.0)
+        val cleanMin = minPlayingTimePct.coerceIn(20, 90)
+        val updatedTeams = state.teams.map { t ->
+            if (t.id == state.myTeam.id) {
+                t.copy(players = t.players.map { p ->
+                    if (p.id == playerId) p.copy(
+                        isLoanListed = true,
+                        loanDurationMatches = cleanDur,
+                        loanWageSplitPct = cleanSplit,
+                        loanBuyOption = buyOption,
+                        loanBuyFeeMillions = cleanBuy,
+                        loanMinPlayingTimePct = cleanMin,
+                    ) else p
+                })
+            } else t
+        }
+        val optTxt = if (buyOption == com.example.data.model.LoanBuyOption.NONE) "بدون شراء" else "${buyOption.label} ${ValuationEngine.formatEuro(cleanBuy)}"
+        val msg = "تم عرض ${shortName(target.name)} للإعارة ($cleanDur ماتش • راتب $cleanSplit% • $optTxt)"
+        val withState = state.copy(teams = updatedTeams, news = (listOf("🔁 $msg") + state.news).take(18))
+        val withOffer = if (withState.isTransferWindowOpen && withState.incomingOffers.none { it.playerId == playerId }) {
+            val aiOffer = TransferEngine.generateOfferForListedPlayer(withState, playerId, forceLoan = true)
+            if (aiOffer != null) withState.copy(incomingOffers = listOf(aiOffer) + withState.incomingOffers)
+            else withState
+        } else withState
+        val extra = if (withOffer.incomingOffers.size > withState.incomingOffers.size) " — وصلك عرض إعارة!" else ""
+        return withOffer to (msg + extra)
+    }
+
+    fun cancelPlayerLoanListing(state: GameState, playerId: String): Pair<GameState, String> {
+        val target = state.myTeam.players.firstOrNull { it.id == playerId } ?: return state to "اللاعب غير موجود"
+        val updatedTeams = state.teams.map { t ->
+            if (t.id == state.myTeam.id) {
+                t.copy(players = t.players.map { p ->
+                    if (p.id == playerId) p.copy(isLoanListed = false) else p
+                })
+            } else t
+        }
+        val msg = "تم إلغاء عرض إعارة ${shortName(target.name)}"
+        return state.copy(teams = updatedTeams, news = (listOf("↩️ $msg") + state.news).take(18)) to msg
+    }
+
     fun acceptIncomingOffer(state: GameState, offerId: String): Pair<GameState, String> {
         val offer = state.incomingOffers.firstOrNull { it.id == offerId } ?: return state to "العرض غير موجود"
         if (state.myTeam.players.size <= 14) {
-            return state to "لا يمكن البيع — الفريق محتاج 14 لاعب على الأقل"
+            return state to "لا يمكن البيع/الإعارة — الفريق محتاج 14 لاعب على الأقل"
         }
         val player = state.myTeam.players.firstOrNull { it.id == offer.playerId }
             ?: return state.copy(incomingOffers = state.incomingOffers.filterNot { it.id == offerId }) to "اللاعب لم يعد في الفريق"
+        val feeExact = if (offer.offeredFeeMillions > 0.0) offer.offeredFeeMillions else offer.offeredFee.toDouble()
+        val feeStr = ValuationEngine.formatEuro(feeExact)
+        val newTransferBud = ((ValuationEngine.effectiveTransferBudget(state) + feeExact) * 100.0).roundToInt() / 100.0
         val updatedTeams = state.teams.map { t ->
             if (t.id == state.myTeam.id) t.copy(players = t.players.filterNot { it.id == player.id }) else t
         }
+        // Handle outgoing loan offer properly into loanedOut list
+        if (offer.dealType == com.example.data.model.DealType.LOAN) {
+            val dur = offer.durationMatches.coerceIn(6, 30)
+            val loanedEntry = LoanedPlayer(
+                player = player.copy(isLoanListed = false),
+                destinationClub = offer.buyerClubName,
+                matchesRemaining = dur,
+                totalMatches = dur,
+                feeReceived = offer.offeredFee,
+                fromYouth = false,
+                startingRating = player.rating,
+            )
+            val rec = TransferRecord(
+                playerName = player.name,
+                fromClub = state.myTeam.club,
+                toClub = offer.buyerClubName,
+                fee = offer.offeredFee,
+                wage = player.annualWage,
+                years = 1,
+                isIncoming = false,
+                season = state.season,
+                round = state.round + 1,
+                dealType = com.example.data.model.DealType.LOAN,
+                clausesSummary = "إعارة $dur ماتش • راتب ${offer.loanWageSplitPct}% • مشاركة ${offer.minPlayingTimePct}%",
+            )
+            val headline = "🔁 إعارة رسمية: ${shortName(player.name)} إلى ${offer.buyerClubName} ($feeStr)"
+            return state.copy(
+                teams = updatedTeams,
+                loanedOut = listOf(loanedEntry) + state.loanedOut,
+                money = newTransferBud.roundToInt(),
+                transferBudgetMillions = newTransferBud,
+                incomingOffers = state.incomingOffers.filterNot { it.id == offerId },
+                transferHistory = (listOf(rec) + state.transferHistory).take(80),
+                news = (listOf(headline) + state.news).take(18),
+            ) to "تمت إعارة ${shortName(player.name)} إلى ${offer.buyerClubName} (+$feeStr)"
+        }
+
         val rec = TransferRecord(
             playerName = player.name,
             fromClub = state.myTeam.club,
             toClub = offer.buyerClubName,
             fee = offer.offeredFee,
-            wage = estimatedWage(player),
+            wage = if (player.annualWage > 0f) player.annualWage else estimatedWage(player),
             years = 3,
             isIncoming = false,
             season = state.season,
             round = state.round + 1,
+            dealType = offer.dealType,
         )
-        val headline = "💰 بيع رسمي: ${shortName(player.name)} إلى ${offer.buyerClubName} (+${offer.offeredFee}م)"
+        val headline = "💰 بيع رسمي: ${shortName(player.name)} إلى ${offer.buyerClubName} (+$feeStr)"
         val isRival = state.teams.any { it.club == offer.buyerClubName && it.id != state.myTeam.id }
         val baseSold = state.copy(
             teams = updatedTeams,
-            money = state.money + offer.offeredFee,
+            money = newTransferBud.roundToInt(),
+            transferBudgetMillions = newTransferBud,
             incomingOffers = state.incomingOffers.filterNot { it.id == offerId },
             transferHistory = (listOf(rec) + state.transferHistory).take(80),
             news = (listOf(headline) + state.news).take(18),
@@ -2234,8 +2399,8 @@ object GameEngine {
         val (withReaction, rx) = EconomyEngine.recordTransferImpact(
             state = baseSold,
             player = player,
-            feeMillions = offer.offeredFee,
-            fairValue = playerPrice(player),
+            feeMillions = max(1, feeExact.roundToInt()),
+            fairValue = max(1, playerPriceDouble(player, state.leagueSlug, EconomyEngine.effectiveClubReputation(state)).roundToInt()),
             isIncoming = false,
             counterpartyClub = offer.buyerClubName,
             counterpartyLeague = offer.buyerLeagueName.ifBlank { state.leagueName },
@@ -2243,20 +2408,35 @@ object GameEngine {
             isDeadlineDay = state.isDeadlineDay,
             dealTypeLabel = offer.dealType.label,
         )
-        return withReaction to "تم بيع ${shortName(player.name)} (+${offer.offeredFee}م) • الإدارة: ${rx.boardGrade} | الجماهير: ${rx.fanGrade}"
+        return withReaction to "تم بيع ${shortName(player.name)} (+$feeStr) • الإدارة: ${rx.boardGrade} | الجماهير: ${rx.fanGrade}"
     }
 
-    fun counterIncomingOffer(state: GameState, offerId: String, extraFee: Int = 2, random: Random = Random.Default): Pair<GameState, String> {
+    fun counterIncomingOffer(
+        state: GameState,
+        offerId: String,
+        extraFee: Int = 2,
+        customFeeMillions: Double? = null,
+        random: Random = Random.Default,
+    ): Pair<GameState, String> {
         val offer = state.incomingOffers.firstOrNull { it.id == offerId } ?: return state to "العرض غير موجود"
         val player = state.myTeam.players.firstOrNull { it.id == offer.playerId }
             ?: return state.copy(incomingOffers = state.incomingOffers.filterNot { it.id == offerId }) to "اللاعب غير موجود"
-        val maxWilling = (playerPrice(player) * 1.25).roundToInt().coerceAtLeast(offer.offeredFee)
-        val newTarget = offer.offeredFee + extraFee
-        return if (newTarget <= maxWilling || random.nextDouble() < 0.35) {
+        val currentFee = if (offer.offeredFeeMillions > 0.0) offer.offeredFeeMillions else offer.offeredFee.toDouble()
+        val fairValue = playerPriceDouble(player, state.leagueSlug, EconomyEngine.effectiveClubReputation(state))
+        val targetDouble = customFeeMillions?.coerceAtLeast(currentFee + 0.05)
+            ?: (if (currentFee < 2.0) currentFee * 1.18 else currentFee + extraFee.toDouble())
+        val cleanTarget = if (targetDouble < 1.0) (targetDouble * 100.0).roundToInt() / 100.0
+        else (targetDouble * 10.0).roundToInt() / 10.0
+        val maxWilling = if (offer.dealType == com.example.data.model.DealType.LOAN) {
+            fairValue * 0.25
+        } else {
+            fairValue * (if (player.isTransferListed) 1.15 else 1.28)
+        }
+        return if (cleanTarget <= maxOf(maxWilling, currentFee * 1.08) || random.nextDouble() < 0.35) {
             val updatedOffers = state.incomingOffers.map {
-                if (it.id == offerId) it.copy(offeredFee = newTarget) else it
+                if (it.id == offerId) it.copy(offeredFee = max(1, cleanTarget.roundToInt()), offeredFeeMillions = cleanTarget) else it
             }
-            state.copy(incomingOffers = updatedOffers) to "وافق ${offer.buyerClubName} على رفع العرض إلى ${newTarget}م!"
+            state.copy(incomingOffers = updatedOffers) to "وافق ${offer.buyerClubName} على رفع العرض إلى ${ValuationEngine.formatEuro(cleanTarget)}!"
         } else {
             state.copy(incomingOffers = state.incomingOffers.filterNot { it.id == offerId }) to "رفض ${offer.buyerClubName} طلب الزيادة وسحب العرض."
         }

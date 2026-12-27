@@ -51,6 +51,16 @@ data class Player(
     val adaptationOrigin: String = "",
     val relegationWageDropPct: Int = 0,
     val careerHistory: List<PlayerCareerEntry> = emptyList(),
+    // Player-controlled transfer & loan listing terms (backward-compatible defaults)
+    val askingPriceMillions: Double = 0.0,
+    val isLoanListed: Boolean = false,
+    val loanDurationMatches: Int = 14,
+    val loanWageSplitPct: Int = 50,
+    val loanBuyOption: LoanBuyOption = LoanBuyOption.NONE,
+    val loanBuyFeeMillions: Double = 0.0,
+    val loanMinPlayingTimePct: Int = 50,
+    // Phase 2 League Pyramid: explicit transfer wish after relegation / broken expectations
+    val wantsToLeave: Boolean = false,
 )
 
 data class Team(
@@ -211,6 +221,9 @@ data class IncomingOffer(
     val exchangePlayerName: String = "",
     val exchangePlayerRating: Int = 0,
     val roundCount: Int = 0,
+    val offeredFeeMillions: Double = 0.0,
+    val durationMatches: Int = 14,
+    val minPlayingTimePct: Int = 50,
 )
 
 data class TransferRecord(
@@ -247,6 +260,9 @@ data class CupFixture(
     val played: Boolean = false,
     val winnerName: String = "",
     val isMyMatch: Boolean = false,
+    val wentToExtraTime: Boolean = false,
+    val penaltiesSummary: String = "",
+    val legInfo: String = "",
 )
 
 data class ContinentalGroupRow(
@@ -302,16 +318,167 @@ data class NationalTeamState(
     val recentResults: List<String> = emptyList(),
 )
 
+enum class TieBreakerRule(val label: String) {
+    GOAL_DIFF("فارق الأهداف ثم الأهداف المسجلة"),
+    HEAD_TO_HEAD("المواجهات المباشرة ثم فارق الأهداف"),
+}
+
+data class PyramidClubRow(
+    val clubName: String,
+    val rating: Int = 65,
+    val played: Int = 0,
+    val wins: Int = 0,
+    val draws: Int = 0,
+    val losses: Int = 0,
+    val gf: Int = 0,
+    val ga: Int = 0,
+    val points: Int = 0,
+    val colorHex: Long = 0xFF39C6E6L,
+    val isRealSource: Boolean = false,
+) {
+    val gd: Int get() = gf - ga
+}
+
+data class PyramidDivisionHistory(
+    val season: Int,
+    val champion: String,
+    val promoted: List<String> = emptyList(),
+    val relegated: List<String> = emptyList(),
+    val playoffWinner: String = "",
+    val topScorer: String = "",
+    val topScorerGoals: Int = 0,
+)
+
+data class PyramidDivisionState(
+    val slug: String,
+    val name: String,
+    val tier: Int,
+    val expectedTeamCount: Int,
+    val playedRounds: Int = 0,
+    val totalRounds: Int = 34,
+    val table: List<PyramidClubRow> = emptyList(),
+    val lastResults: List<String> = emptyList(),
+    val topScorerName: String = "",
+    val topScorerClub: String = "",
+    val topScorerGoals: Int = 0,
+    val history: List<PyramidDivisionHistory> = emptyList(),
+    val isVerifiedStructure: Boolean = true,
+    val ruleNote: String = "",
+)
+
+data class PromotionImpactSummary(
+    val isPromotion: Boolean,
+    val oldTier: Int,
+    val newTier: Int,
+    val oldLeagueName: String,
+    val newLeagueName: String,
+    val tvChangePct: Int,
+    val sponsorChangePct: Int,
+    val transferBudgetDeltaMillions: Double,
+    val wageBudgetDeltaMillions: Double,
+    val reputationDelta: Int,
+    val moraleDelta: Int,
+    val playersWantingLeave: List<String> = emptyList(),
+    val summary: String = "",
+)
+
+data class LeagueCupState(
+    val name: String = "كأس الرابطة",
+    val enabled: Boolean = false,
+    val roundIndex: Int = 0, // 0..4
+    val fixtures: List<CupFixture> = emptyList(),
+    val championName: String = "",
+    val eliminated: Boolean = false,
+)
+
+data class ClubWorldCupState(
+    val nextYear: Int = 2029,
+    val activeThisSeason: Boolean = false,
+    val stage: String = "النسخة القادمة في 2029",
+    val qualifiedClubs: List<String> = emptyList(),
+    val fixtures: List<CupFixture> = emptyList(),
+    val winnerName: String = "",
+)
+
+data class CompetitionDrawPot(
+    val potNumber: Int,
+    val clubs: List<String>,
+)
+
+data class CompetitionDrawState(
+    val competitionName: String,
+    val formatLabel: String,
+    val pots: List<CompetitionDrawPot> = emptyList(),
+    val countryRestrictionNote: String = "حظر مواجهة ناديين من نفس البلد في الدور الأول",
+    val revealedPairs: List<Pair<String, String>> = emptyList(),
+    val pendingPairs: List<Pair<String, String>> = emptyList(),
+    val bracketLines: List<String> = emptyList(),
+    val completed: Boolean = false,
+    val isVerifiedFormat: Boolean = true,
+)
+
+data class CompetitionRegistration(
+    val competitionKey: String,
+    val competitionName: String,
+    val maxPlayers: Int,
+    val maxForeign: Int,
+    val registeredPlayerIds: List<String> = emptyList(),
+    val deadlineRound: Int = 6,
+    val isLocked: Boolean = false,
+)
+
+data class RichCalendarEvent(
+    val id: String,
+    val day: Int,
+    val monthIndex: Int, // 0=أغسطس .. 9=مايو
+    val dayOfMonth: Int, // 1..28
+    val competition: String,
+    val title: String,
+    val venue: String,
+    val isHome: Boolean? = null,
+    val type: String, // LEAGUE, CUP, LEAGUE_CUP, SUPER, CONTINENTAL, NATIONAL, FRIENDLY, PRESEASON, WINTER_BREAK, WINDOW
+    val resultText: String = "",
+    val canPostpone: Boolean = false,
+    val postponed: Boolean = false,
+)
+
+data class KnockoutRuleNote(
+    val competition: String,
+    val extraTime: Boolean,
+    val penalties: Boolean,
+    val awayGoalsApplied: Boolean,
+    val yellowSuspensionThreshold: Int,
+    val summary: String,
+)
+
 data class CompetitionsState(
     val domesticCup: DomesticCupState = DomesticCupState(),
     val superCup: SuperCupState = SuperCupState(),
     val continental: ContinentalState = ContinentalState(),
     val nationalTeam: NationalTeamState = NationalTeamState(),
-    val leagueTier: Int = 1, // 1=الممتاز, 2=الدرجة الأولى, 3=الدرجة الثانية
+    val leagueTier: Int = 1, // 1=الممتاز, 2=الأولى, 3=الثانية, 4=الثالثة (إنجلترا)
     val lastTierEvent: String = "",
     val playoffPending: Boolean = false,
     val playoffOpponent: String = "",
     val trophies: List<String> = emptyList(),
+    // Phase 2 League Pyramid fields (backward-compatible defaults)
+    val pyramidVersion: Int = 0,
+    val pyramidCountryCode: String = "",
+    val pyramidDivisions: List<PyramidDivisionState> = emptyList(),
+    val lastPromotionSummary: PromotionImpactSummary? = null,
+    val lastPlayoffBracket: List<String> = emptyList(),
+    // Phase 3 Competitions, Draws, Registration & Calendar (backward-compatible defaults)
+    val leagueCup: LeagueCupState = LeagueCupState(),
+    val continentalTier: Int = 1, // 1=CL/CAF CL, 2=EL/Confed, 3=Conference
+    val continentalFormat: String = "GROUPS", // LEAGUE_PHASE (UEFA) or GROUPS (CAF/others)
+    val continentalSuperCupPlayed: Boolean = false,
+    val continentalSuperCupWinner: String = "",
+    val clubWorldCup: ClubWorldCupState = ClubWorldCupState(),
+    val qualifiedNextContinental: String = "",
+    val drawState: CompetitionDrawState? = null,
+    val registrations: List<CompetitionRegistration> = emptyList(),
+    val postponedEventIds: List<String> = emptyList(),
+    val scheduledFriendlies: List<Int> = emptyList(),
 )
 
 data class StaffMember(
@@ -470,6 +637,11 @@ data class GameState(
     val dressingRoom: DressingRoomState? = null,
     // Medical Centre: fatigue injury risk, rehab choices & rushed-back relapses
     val medicalCentre: MedicalCentreState? = null,
+    // Realistic Euro pricing migration & separate transfer/wage budgets + saved filters
+    val transferBudgetMillions: Double = 0.0,
+    val wageBudgetMillions: Double = 0.0,
+    val pricingVersion: Int = 0,
+    val savedMarketFilters: List<SavedMarketFilter> = emptyList(),
 ) {
     val myTeam: Team get() = teams[myClubIndex.coerceIn(teams.indices)]
     val totalRounds: Int get() = (teams.size - 1) * 2
@@ -508,7 +680,9 @@ data class GameState(
 
 enum class MatchEventKind {
     BUILD_UP, GOAL, SAVE, WOODWORK, MISS, YELLOW_CARD,
-    RED_CARD, INJURY, SUB, TACTIC, SHOUT, TALK, CORNER, FOUL, HALFTIME, FULL_TIME
+    RED_CARD, INJURY, SUB, TACTIC, SHOUT, TALK, CORNER, FOUL,
+    FREE_KICK, PENALTY, THROW_IN, OFFSIDE, VAR, DEFLECTION,
+    HALFTIME, FULL_TIME
 }
 
 data class MatchEvent(
@@ -579,16 +753,95 @@ data class LivePlayerState(
 enum class HighlightStepKind {
     BUILD_UP,
     PASS,
+    THROUGH_BALL,
     CROSS,
     DRIBBLE,
+    TACKLE,
     SHOT,
+    DEFLECTION,
     SAVE,
     WOODWORK,
     MISS,
     GOAL_NET,
+    CORNER,
+    FREE_KICK,
+    PENALTY,
+    THROW_IN,
+    OFFSIDE,
+    VAR_CHECK,
     FOUL_CARD,
     INJURY_STOP,
 }
+
+enum class MatchWeather(val label: String, val emoji: String, val xgMult: Double, val foulMult: Double, val staminaMult: Float) {
+    CLEAR("صافي ومعتدل", "☀️", 1.0, 1.0, 1.0f),
+    RAIN("أمطار خفيفة", "🌧️", 0.94, 1.18, 1.10f),
+    WIND("رياح قوية", "💨", 0.92, 1.05, 1.06f),
+    HEAT("طقس حار", "🌡️", 0.96, 0.95, 1.18f),
+}
+
+enum class PitchCondition(val label: String, val emoji: String, val xgMult: Double, val injuryMult: Double) {
+    EXCELLENT("أرضية ممتازة", "🌿", 1.02, 0.92),
+    WET("عشب مبلل وسريع", "💧", 0.97, 1.12),
+    WORN("أرضية متآكلة", "🟫", 0.91, 1.24),
+}
+
+enum class RefereeStrictness(val label: String, val foulMult: Double, val cardMult: Double) {
+    LENIENT("متساهل", 0.85, 0.78),
+    BALANCED("متوازن", 1.0, 1.0),
+    STRICT("صارم", 1.18, 1.32),
+}
+
+enum class HighlightMode(val label: String, val spawnBonus: Double, val delayMult: Float) {
+    KEY("أبرز اللقطات", -0.05, 0.82f),
+    EXTENDED("ممتدة", 0.04, 1.0f),
+    FULL_2D("كامل 2D", 0.14, 1.12f),
+    COMMENTARY("نصي فقط", -0.10, 0.52f),
+}
+
+data class MatchAtmosphereInfo(
+    val weather: MatchWeather = MatchWeather.CLEAR,
+    val pitch: PitchCondition = PitchCondition.EXCELLENT,
+    val refereeName: String = "حكم المباراة",
+    val refereeStrictness: RefereeStrictness = RefereeStrictness.BALANCED,
+    val stadiumName: String = "استاد النادي",
+    val attendance: Int = 24000,
+    val capacity: Int = 35000,
+    val isDerby: Boolean = false,
+    val homeCrowdBoost: Double = 1.05,
+    val tacticalFamiliarity: Float = 0.82f,
+    val homePredictedLineup: List<String> = emptyList(),
+    val awayPredictedLineup: List<String> = emptyList(),
+    val opponentReport: String = "",
+)
+
+data class PassLink(
+    val fromX: Float,
+    val fromY: Float,
+    val toX: Float,
+    val toY: Float,
+    val side: Int,
+    val count: Int = 1,
+)
+
+data class MatchAnalyticsSnapshot(
+    // 6 columns x 4 rows heat grid for home & away touches (24 cells)
+    val homeHeatGrid: List<Int> = List(24) { 0 },
+    val awayHeatGrid: List<Int> = List(24) { 0 },
+    val passLinks: List<PassLink> = emptyList(),
+    val varChecks: Int = 0,
+    val varOverturned: Int = 0,
+    val offsidesHome: Int = 0,
+    val offsidesAway: Int = 0,
+    val penaltiesHome: Int = 0,
+    val penaltiesAway: Int = 0,
+    val freeKicksHome: Int = 0,
+    val freeKicksAway: Int = 0,
+    val throwInsHome: Int = 0,
+    val throwInsAway: Int = 0,
+    val tacklesHome: Int = 0,
+    val tacklesAway: Int = 0,
+)
 
 data class HighlightFrame(
     val stepKind: HighlightStepKind,
@@ -606,6 +859,9 @@ data class HighlightFrame(
     val actorName: String = "",
     val secondaryName: String = "",
     val keeperDiveY: Float = 0.5f,
+    val offsideLineX: Float? = null,
+    val isOverlap: Boolean = false,
+    val isVarReview: Boolean = false,
 )
 
 data class ActiveHighlight(
@@ -638,6 +894,17 @@ data class ActiveHighlight(
     val targetPlayerIdForCardOrInjury: String = "",
     val targetSideForCardOrInjury: Int = 0,
     val committed: Boolean = false,
+    val causesOffside: Boolean = false,
+    val causesVarCheck: Boolean = false,
+    val varDisallowedGoal: Boolean = false,
+    val causesPenalty: Boolean = false,
+    val causesFreeKick: Boolean = false,
+    val causesThrowIn: Boolean = false,
+    val causesTackle: Boolean = false,
+    val fromX: Float = 0.5f,
+    val fromY: Float = 0.5f,
+    val toX: Float = 0.5f,
+    val toY: Float = 0.5f,
 )
 
 data class LiveMatchStats(
@@ -803,6 +1070,25 @@ data class LiveMatchSession(
     val myTeamMoraleLive: Int = 60,
     val homeBaseCaptainName: String = "",
     val awayBaseCaptainName: String = "",
+    // Phase 4 Match Day Upgrade (backward-compatible defaults)
+    val atmosphere: MatchAtmosphereInfo = MatchAtmosphereInfo(),
+    val preMatchPressQuestions: List<PressQuestion> = emptyList(),
+    val preMatchTalkApplied: String = "",
+    val preMatchTalkAttackMult: Double = 1.0,
+    val preMatchTalkDefenseMult: Double = 1.0,
+    val highlightMode: HighlightMode = HighlightMode.EXTENDED,
+    val lastReplayHighlight: ActiveHighlight? = null,
+    val isReplaying: Boolean = false,
+    val liveTempoIndex: Int = 1, // 0=بطيء، 1=متوازن، 2=سريع، 3=خاطف
+    val liveWidthIndex: Int = 1, // 0=ضيق، 1=متوازن، 2=واسع
+    val liveTimeWasting: Boolean = false,
+    val extraTimeSubAllowed: Boolean = false,
+    val varBannerText: String? = null,
+    val varBannerTicksLeft: Int = 0,
+    val analytics: MatchAnalyticsSnapshot = MatchAnalyticsSnapshot(),
+    val postMatchAnalysis: List<String> = emptyList(),
+    val fanReactionText: String = "",
+    val otherRoundHighlights: List<String> = emptyList(),
 ) {
     val myLivePlayers: List<LivePlayerState>
         get() = if (mySideIndex == 0) liveHomePlayers else liveAwayPlayers

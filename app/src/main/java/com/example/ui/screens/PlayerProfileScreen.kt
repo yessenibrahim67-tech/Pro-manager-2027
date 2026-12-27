@@ -59,10 +59,20 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.material.icons.filled.LocalOffer
+import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import com.example.data.engine.GameEngine
+import com.example.data.engine.ValuationEngine
 import com.example.data.engine.WorldCatalog
+import com.example.data.engine.WorldDirectoryEngine
 import com.example.data.model.GameState
+import com.example.data.model.LoanBuyOption
 import com.example.data.model.Player
+import kotlin.math.roundToInt
 import com.example.ui.components.PlayerAvatar
 import com.example.ui.components.RatingColor
 import com.example.ui.components.StatPill
@@ -96,15 +106,23 @@ fun PlayerProfileScreen(
     onRenewContract: (Int) -> Unit,
     onTalkPlayer: (Int, Float) -> Unit,
     onSelectCompare: (Int) -> Unit,
+    onListForTransfer: (String, Double) -> Unit = { _, _ -> },
+    onRemoveFromTransferList: (String) -> Unit = {},
+    onListForLoan: (String, Int, Int, LoanBuyOption, Double, Int) -> Unit = { _, _, _, _, _, _ -> },
+    onCancelLoanListing: (String) -> Unit = {},
+    onOpenClubProfile: (String) -> Unit = {},
+    onTrainPlayer: (Int) -> Unit = {},
+    onReleasePlayer: (Int) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val team = game.myTeam
     val safeIdx = playerIndex.coerceIn(0, (team.players.size - 1).coerceAtLeast(0))
     val player = team.players.getOrNull(safeIdx) ?: return
     val isCaptain = game.captainName == player.name && player.name.isNotBlank()
-    val price = GameEngine.playerPrice(player)
-    val renewCost = (price * 0.2).toInt().coerceAtLeast(1)
-    val wageEst = String.format("%.2f", 0.05 + (player.rating - 50).coerceAtLeast(0) * 0.015)
+    val marketVal = GameEngine.playerPriceDouble(player, game.leagueSlug, com.example.data.engine.EconomyEngine.effectiveClubReputation(game))
+    val renewCost = (marketVal * 0.18).roundToInt().coerceAtLeast(1)
+    val wageAnnual = if (player.annualWage > 0f) player.annualWage
+    else ValuationEngine.calculatePlayerWageMillions(player, game.leagueSlug, 2, com.example.data.engine.EconomyEngine.effectiveClubReputation(game), game.competitions?.leagueTier ?: 1)
     val starCount = ((player.rating - 50) / 8).coerceIn(1, 5)
     val attrKeys = if (player.posCode == "GK") WorldCatalog.GK_ATTR_KEYS else WorldCatalog.OUTFIELD_ATTR_KEYS
     val effectiveAttrs = remember(player) {
@@ -115,6 +133,13 @@ fun PlayerProfileScreen(
 
     var showShirtDialog by remember { mutableStateOf(false) }
     var showComparePicker by remember { mutableStateOf(false) }
+    var showTransferListDialog by remember { mutableStateOf(false) }
+    var showLoanOutDialog by remember { mutableStateOf(false) }
+    var showReleaseConfirm by remember { mutableStateOf(false) }
+    val groupedAttrs = remember(player) { WorldDirectoryEngine.groupPlayerAttributes(player) }
+    val playerInjuries = remember(game.medicalCentre, player.id) {
+        game.medicalCentre?.activeInjuries.orEmpty().filter { it.playerId == player.id }.map { "${it.injuryName} (${it.matchesRemaining} مباريات)" }
+    }
 
     Column(
         modifier = modifier
@@ -180,6 +205,11 @@ fun PlayerProfileScreen(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             if (isCaptain) StatPill("قائد 🅒", accentColor = ChampionGold)
+                            if (player.isTransferListed) {
+                                val ask = if (player.askingPriceMillions > 0.0) player.askingPriceMillions else marketVal
+                                StatPill("للبيع ${ValuationEngine.formatEuro(ask)}", accentColor = WarnAmber)
+                            }
+                            if (player.isLoanListed) StatPill("للإعارة", accentColor = BroadcastCyan)
                             if (player.isFavorite) Icon(Icons.Default.Star, contentDescription = "مفضل", tint = ChampionGold, modifier = Modifier.size(18.dp))
                         }
                         Row(
@@ -196,7 +226,8 @@ fun PlayerProfileScreen(
                             Text(
                                 text = "• ${team.club} #${player.shirtNumber.takeIf { it > 0 } ?: (safeIdx + 1)}",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = TextSecondary,
+                                color = BroadcastCyan,
+                                modifier = Modifier.clickable { onOpenClubProfile("l:${team.id}") },
                             )
                         }
                     }
@@ -292,12 +323,19 @@ fun PlayerProfileScreen(
                 )
 
                 InfoSectionCard(
-                    title = "العقد والقيمة السوقية",
+                    title = "العقد والقيمة السوقية (€)",
                     items = listOf(
-                        "القيمة السوقية" to "$price مليون",
+                        "القيمة السوقية" to ValuationEngine.formatEuro(marketVal),
+                        "السعر المطلوب" to if (player.isTransferListed && player.askingPriceMillions > 0.0) ValuationEngine.formatEuro(player.askingPriceMillions) else "غير معروض",
                         "باقي في العقد" to "${player.contractYears} سنين",
-                        "الراتب التقديري" to "$wageEst م/جولة",
+                        "الراتب السنوي" to ValuationEngine.formatWageEuroFloat(wageAnnual),
                         "رقم القميص" to "#${player.shirtNumber.takeIf { it > 0 } ?: (safeIdx + 1)}",
+                        "حالة السوق" to when {
+                            player.isTransferListed && player.isLoanListed -> "بيع وإعارة"
+                            player.isTransferListed -> "قائمة الانتقالات"
+                            player.isLoanListed -> "معروض للإعارة"
+                            else -> "مع الفريق"
+                        },
                     ),
                 )
 
@@ -332,9 +370,15 @@ fun PlayerProfileScreen(
                             Text("المهارات والقدرات (FM)", style = MaterialTheme.typography.titleMedium, color = ChampionGold)
                             StatPill(if (player.posCode == "GK") "حارس مرمى" else "لاعب ميدان", accentColor = BroadcastCyan)
                         }
-                        attrKeys.forEach { key ->
-                            val value = effectiveAttrs[key] ?: player.rating
-                            AttributeProgressBar(label = key, value = value)
+                        Text("فنية", style = MaterialTheme.typography.labelLarge, color = PitchEmerald)
+                        groupedAttrs.technical.forEach { (k, v) -> AttributeProgressBar(label = k, value = v) }
+                        Text("ذهنية", style = MaterialTheme.typography.labelLarge, color = BroadcastCyan)
+                        groupedAttrs.mental.forEach { (k, v) -> AttributeProgressBar(label = k, value = v) }
+                        Text("بدنية", style = MaterialTheme.typography.labelLarge, color = ChampionGold)
+                        groupedAttrs.physical.forEach { (k, v) -> AttributeProgressBar(label = k, value = v) }
+                        if (player.posCode == "GK") {
+                            Text("حراسة المرمى", style = MaterialTheme.typography.labelLarge, color = WarnAmber)
+                            groupedAttrs.goalkeeping.forEach { (k, v) -> AttributeProgressBar(label = k, value = v) }
                         }
                     }
                 }
@@ -394,6 +438,38 @@ fun PlayerProfileScreen(
                                 modifier = Modifier.weight(1f).testTag("profile_compare_btn"),
                             )
                         }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            ActionChipButton(
+                                label = if (player.isTransferListed) "تعديل البيع" else "قائمة الانتقالات",
+                                icon = Icons.Default.LocalOffer,
+                                accent = if (player.isTransferListed) WarnAmber else ChampionGold,
+                                onClick = { showTransferListDialog = true },
+                                modifier = Modifier.weight(1f).testTag("profile_transfer_list_btn"),
+                            )
+                            ActionChipButton(
+                                label = if (player.isLoanListed) "تعديل الإعارة" else "إعارة اللاعب",
+                                icon = Icons.Default.SwapHoriz,
+                                accent = BroadcastCyan,
+                                onClick = { showLoanOutDialog = true },
+                                modifier = Modifier.weight(1f).testTag("profile_loan_out_btn"),
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            ActionChipButton(
+                                label = "تدريب فردي",
+                                icon = Icons.Default.Star,
+                                accent = PitchEmerald,
+                                onClick = { onTrainPlayer(safeIdx) },
+                                modifier = Modifier.weight(1f).testTag("profile_train_btn"),
+                            )
+                            ActionChipButton(
+                                label = "استغناء عن اللاعب",
+                                icon = Icons.Default.ThumbDown,
+                                accent = AlertCrimson,
+                                onClick = { showReleaseConfirm = true },
+                                modifier = Modifier.weight(1f).testTag("profile_release_btn"),
+                            )
+                        }
                         Button(
                             onClick = { onRenewContract(safeIdx) },
                             colors = ButtonDefaults.buttonColors(
@@ -407,7 +483,7 @@ fun PlayerProfileScreen(
                                 .testTag("profile_renew_btn"),
                         ) {
                             Text(
-                                text = "تجديد العقد سنتين ($renewCost مليون)",
+                                text = "تجديد العقد سنتين (${ValuationEngine.formatEuroInt(renewCost)})",
                                 style = MaterialTheme.typography.labelLarge,
                             )
                         }
@@ -442,10 +518,45 @@ fun PlayerProfileScreen(
                                         color = AlertCrimson,
                                     )
                                 }
+                                if (player.wantsToLeave) {
+                                    Text(
+                                        text = "🚪 اللاعب يطلب الرحيل للعب في درجة أعلى",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = AlertCrimson,
+                                    )
+                                }
                             }
                         }
 
-                        // Player Career History
+                        // Player Career History + Injury History + Honours
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = CardSurface,
+                            border = BorderStroke(1.dp, CardStroke),
+                            modifier = Modifier.fillMaxWidth().testTag("player_injuries_honours_card"),
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text("سجل الإصابات والألقاب", style = MaterialTheme.typography.labelLarge, color = WarnAmber)
+                                if (playerInjuries.isEmpty() && player.outMatches == 0) {
+                                    Text("• سليم حالياً ولا توجد إصابات نشطة", fontSize = 10.sp, color = PitchEmerald)
+                                } else {
+                                    if (player.outMatches > 0) {
+                                        Text("• غياب حالي: ${player.outReason} (${player.outMatches} مباريات)", fontSize = 10.sp, color = AlertCrimson)
+                                    }
+                                    playerInjuries.forEach { inj ->
+                                        Text("• $inj", fontSize = 10.sp, color = AlertCrimson)
+                                    }
+                                }
+                                val honours = game.history.filter { it.position == 1 }.map { "بطل الدوري (م${it.season})" }
+                                if (honours.isEmpty()) {
+                                    Text("• الألقاب مع النادي: لا توجد بطولات مسجلة بعد", fontSize = 10.sp, color = TextSecondary)
+                                } else {
+                                    Text("• الألقاب مع النادي: ${honours.joinToString("، ")}", fontSize = 10.sp, color = ChampionGold)
+                                }
+                            }
+                        }
+
                         if (player.careerHistory.isNotEmpty()) {
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
@@ -481,6 +592,30 @@ fun PlayerProfileScreen(
                 }
             }
         }
+    }
+
+    if (showReleaseConfirm) {
+        AlertDialog(
+            onDismissRequest = { showReleaseConfirm = false },
+            containerColor = MidnightPitch,
+            title = { Text("تأكيد الاستغناء عن اللاعب", color = AlertCrimson) },
+            text = { Text("هل تريد إنهاء عقد ${player.name} والاستغناء عنه مجاناً؟ (سيغادر التشكيلة الحالية)", color = TextPrimary) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showReleaseConfirm = false
+                        onReleasePlayer(safeIdx)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = AlertCrimson, contentColor = Color.White),
+                    modifier = Modifier.height(48.dp).testTag("confirm_release_player_btn"),
+                ) { Text("تأكيد الاستغناء") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showReleaseConfirm = false }, modifier = Modifier.height(48.dp)) {
+                    Text("إلغاء", color = TextSecondary)
+                }
+            },
+        )
     }
 
     // Shirt Number Picker Dialog (1..40)
@@ -587,6 +722,194 @@ fun PlayerProfileScreen(
             confirmButton = {
                 TextButton(onClick = { onSelectCompare(-1) }) {
                     Text("تمام", color = PitchEmerald)
+                }
+            },
+        )
+    }
+
+    // Transfer List Dialog (Add / Update Asking Price / Remove)
+    if (showTransferListDialog) {
+        val defaultAsk = if (player.askingPriceMillions > 0.0) player.askingPriceMillions else marketVal
+        val minAsk = (marketVal * 0.5).coerceAtLeast(0.05)
+        val maxAsk = (marketVal * 2.2).coerceAtLeast(minAsk + 0.5)
+        var askingPrice by remember(player.id) { mutableDoubleStateOf(defaultAsk.coerceIn(minAsk, maxAsk)) }
+        AlertDialog(
+            onDismissRequest = { showTransferListDialog = false },
+            containerColor = MidnightPitch,
+            title = { Text(if (player.isTransferListed) "إدارة قائمة الانتقالات" else "إضافة لقائمة الانتقالات", color = ChampionGold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "${player.name} • القيمة السوقية: ${ValuationEngine.formatEuro(marketVal)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary,
+                    )
+                    Text(
+                        text = "السعر المطلوب: ${ValuationEngine.formatEuro(askingPrice)}",
+                        fontFamily = ReadexProFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 18.sp,
+                        color = PitchEmerald,
+                    )
+                    Slider(
+                        value = askingPrice.toFloat(),
+                        onValueChange = { askingPrice = it.toDouble() },
+                        valueRange = minAsk.toFloat()..maxAsk.toFloat(),
+                        colors = SliderDefaults.colors(thumbColor = ChampionGold, activeTrackColor = PitchEmerald),
+                        modifier = Modifier.testTag("transfer_list_price_slider"),
+                    )
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(0.8 to "80%", 1.0 to "100%", 1.2 to "120%", 1.5 to "150%").forEach { (mult, lbl) ->
+                            val preset = (marketVal * mult).coerceIn(minAsk, maxAsk)
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = CardSurface,
+                                border = BorderStroke(1.dp, CardStroke),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { askingPrice = preset },
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(lbl, fontSize = 11.sp, color = TextPrimary, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                    if (player.isTransferListed) {
+                        OutlinedButton(
+                            onClick = {
+                                onRemoveFromTransferList(player.id)
+                                showTransferListDialog = false
+                            },
+                            border = BorderStroke(1.dp, AlertCrimson),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = AlertCrimson),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("remove_transfer_list_btn"),
+                        ) {
+                            Text("إزالة من قائمة الانتقالات")
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onListForTransfer(player.id, askingPrice)
+                        showTransferListDialog = false
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = PitchEmeraldDeep, contentColor = Color.White),
+                    modifier = Modifier.height(48.dp).testTag("confirm_transfer_list_btn"),
+                ) { Text("تأكيد العرض") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showTransferListDialog = false }, modifier = Modifier.height(48.dp)) {
+                    Text("إلغاء", color = TextSecondary)
+                }
+            },
+        )
+    }
+
+    // Loan Out Dialog (Duration, Wage Split, Buy Option, Min Playing Time)
+    if (showLoanOutDialog) {
+        var duration by remember(player.id) { mutableIntStateOf(player.loanDurationMatches.coerceIn(6, 30)) }
+        var wageSplit by remember(player.id) { mutableIntStateOf(player.loanWageSplitPct.coerceIn(25, 100)) }
+        var buyOption by remember(player.id) { mutableStateOf(player.loanBuyOption) }
+        var buyFee by remember(player.id) { mutableDoubleStateOf(player.loanBuyFeeMillions.takeIf { it > 0.0 } ?: (marketVal * 1.05)) }
+        var minPlay by remember(player.id) { mutableIntStateOf(player.loanMinPlayingTimePct.coerceIn(25, 90)) }
+        AlertDialog(
+            onDismissRequest = { showLoanOutDialog = false },
+            containerColor = MidnightPitch,
+            title = { Text(if (player.isLoanListed) "إدارة شروط الإعارة" else "إعارة اللاعب", color = BroadcastCyan) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    Text("المدة (مباريات): $duration مباراة", fontSize = 12.sp, color = TextPrimary)
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(10, 14, 20, 28).forEach { m ->
+                            val sel = duration == m
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (sel) BroadcastCyan.copy(alpha = 0.22f) else CardSurface,
+                                border = BorderStroke(1.dp, if (sel) BroadcastCyan else CardStroke),
+                                modifier = Modifier.weight(1f).height(48.dp).clip(RoundedCornerShape(8.dp)).clickable { duration = m },
+                            ) { Box(contentAlignment = Alignment.Center) { Text("$m", color = if (sel) BroadcastCyan else TextPrimary, fontSize = 12.sp) } }
+                        }
+                    }
+                    Text("نسبة تحمل الراتب من النادي المستعير: $wageSplit%", fontSize = 12.sp, color = TextPrimary)
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(30, 50, 75, 100).forEach { pct ->
+                            val sel = wageSplit == pct
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (sel) PitchEmeraldDeep else CardSurface,
+                                border = BorderStroke(1.dp, if (sel) PitchEmerald else CardStroke),
+                                modifier = Modifier.weight(1f).height(48.dp).clip(RoundedCornerShape(8.dp)).clickable { wageSplit = pct },
+                            ) { Box(contentAlignment = Alignment.Center) { Text("$pct%", color = Color.White, fontSize = 11.sp) } }
+                        }
+                    }
+                    Text("خيار الشراء:", fontSize = 12.sp, color = TextPrimary)
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        LoanBuyOption.entries.forEach { opt ->
+                            val sel = buyOption == opt
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (sel) ChampionGold.copy(alpha = 0.22f) else CardSurface,
+                                border = BorderStroke(1.dp, if (sel) ChampionGold else CardStroke),
+                                modifier = Modifier.weight(1f).height(48.dp).clip(RoundedCornerShape(8.dp)).clickable { buyOption = opt },
+                            ) { Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 2.dp)) { Text(opt.label, color = if (sel) ChampionGold else TextSecondary, fontSize = 10.sp, maxLines = 1) } }
+                        }
+                    }
+                    if (buyOption != LoanBuyOption.NONE) {
+                        val bMin = (marketVal * 0.5).coerceAtLeast(0.05)
+                        val bMax = (marketVal * 2.0).coerceAtLeast(bMin + 0.5)
+                        Text("سعر الشراء: ${ValuationEngine.formatEuro(buyFee)}", fontSize = 12.sp, color = ChampionGold, fontWeight = FontWeight.Bold)
+                        Slider(
+                            value = buyFee.coerceIn(bMin, bMax).toFloat(),
+                            onValueChange = { buyFee = it.toDouble() },
+                            valueRange = bMin.toFloat()..bMax.toFloat(),
+                            colors = SliderDefaults.colors(thumbColor = ChampionGold, activeTrackColor = ChampionGold),
+                        )
+                    }
+                    Text("الحد الأدنى للمشاركة: $minPlay%", fontSize = 12.sp, color = TextPrimary)
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(30, 50, 70, 85).forEach { mp ->
+                            val sel = minPlay == mp
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (sel) BroadcastCyan.copy(alpha = 0.22f) else CardSurface,
+                                border = BorderStroke(1.dp, if (sel) BroadcastCyan else CardStroke),
+                                modifier = Modifier.weight(1f).height(48.dp).clip(RoundedCornerShape(8.dp)).clickable { minPlay = mp },
+                            ) { Box(contentAlignment = Alignment.Center) { Text("$mp%", color = if (sel) BroadcastCyan else TextPrimary, fontSize = 11.sp) } }
+                        }
+                    }
+                    if (player.isLoanListed) {
+                        OutlinedButton(
+                            onClick = {
+                                onCancelLoanListing(player.id)
+                                showLoanOutDialog = false
+                            },
+                            border = BorderStroke(1.dp, AlertCrimson),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = AlertCrimson),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("cancel_loan_list_btn"),
+                        ) { Text("إلغاء عرض الإعارة") }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onListForLoan(player.id, duration, wageSplit, buyOption, buyFee, minPlay)
+                        showLoanOutDialog = false
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = BroadcastCyan, contentColor = VoidNavy),
+                    modifier = Modifier.height(48.dp).testTag("confirm_loan_out_btn"),
+                ) { Text("عرض للإعارة") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showLoanOutDialog = false }, modifier = Modifier.height(48.dp)) {
+                    Text("إلغاء", color = TextSecondary)
                 }
             },
         )
@@ -727,15 +1050,16 @@ private fun ComparePlayersContent(
             Text(GameEngine.shortName(playerB.name), color = BroadcastCyan, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), textAlign = TextAlign.Center)
         }
         val rows = mutableListOf(
-            Triple("القوة", playerA.rating, playerB.rating),
-            Triple("الإمكانية", maxOf(playerA.potential, playerA.rating), maxOf(playerB.potential, playerB.rating)),
-            Triple("القيمة (م)", GameEngine.playerPrice(playerA), GameEngine.playerPrice(playerB)),
-            Triple("السن", playerA.age, playerB.age),
+            Triple("القوة", "${playerA.rating}", "${playerB.rating}"),
+            Triple("الإمكانية", "${maxOf(playerA.potential, playerA.rating)}", "${maxOf(playerB.potential, playerB.rating)}"),
+            Triple("القيمة", ValuationEngine.formatEuro(GameEngine.playerPriceDouble(playerA)), ValuationEngine.formatEuro(GameEngine.playerPriceDouble(playerB))),
+            Triple("الراتب", ValuationEngine.formatWageEuroFloat(playerA.annualWage), ValuationEngine.formatWageEuroFloat(playerB.annualWage)),
+            Triple("السن", "${playerA.age}", "${playerB.age}"),
         )
         attrKeys.forEach { k ->
             val aVal = playerA.attributes[k] ?: playerA.rating
             val bVal = playerB.attributes[k] ?: playerB.rating
-            rows.add(Triple(k, aVal, bVal))
+            rows.add(Triple(k, "$aVal", "$bVal"))
         }
         rows.forEach { (label, a, b) ->
             Row(
@@ -747,19 +1071,19 @@ private fun ComparePlayersContent(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    text = "$a",
+                    text = a,
                     fontFamily = ReadexProFontFamily,
-                    fontWeight = if (a >= b) FontWeight.Bold else FontWeight.Normal,
-                    color = if (a > b) PitchEmerald else TextPrimary,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary,
                     modifier = Modifier.weight(1f),
                     textAlign = TextAlign.Center,
                 )
                 Text(label, style = MaterialTheme.typography.bodySmall, color = TextSecondary, modifier = Modifier.width(72.dp), textAlign = TextAlign.Center)
                 Text(
-                    text = "$b",
+                    text = b,
                     fontFamily = ReadexProFontFamily,
-                    fontWeight = if (b >= a) FontWeight.Bold else FontWeight.Normal,
-                    color = if (b > a) BroadcastCyan else TextPrimary,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary,
                     modifier = Modifier.weight(1f),
                     textAlign = TextAlign.Center,
                 )

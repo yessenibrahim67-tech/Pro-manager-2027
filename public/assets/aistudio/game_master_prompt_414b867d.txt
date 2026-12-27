@@ -1,0 +1,104 @@
+FOOTBALL MANAGEMENT GAME - MASTER SPEC
+
+========================================
+PART 0 - RULES (apply to every phase)
+========================================
+- This is an upgrade of the existing app, not a rebuild.
+- Arabic UI, right-to-left, landscape, touch-friendly (buttons at least 48px). Original design, names of screens, icons and layout; do not copy any commercial game.
+- Never remove a feature or break saved games. Version the save format and migrate old saves.
+- No fake buttons and no "coming soon" screens.
+- Real data and real 2026/27 rules must come from verifiable sources. Never invent players, clubs, transfers or rules. If you cannot access a source, say so and ask me to upload the data.
+- Implement ONE phase per turn. Before it: list what exists, is partial, or is missing. After it: list changes, how to test them, and what you could not verify. Then wait for "Approved".
+
+========================================
+PHASE 1 - STRUCTURE, MENUS, CLICKABLE WORLD
+========================================
+Main sections (6 only): Home, Squad, Matches, Transfers, Competitions, Club.
+- Home: next match, continue button, latest inbox messages, short league table, injuries and suspensions, board and fan confidence, upcoming deadlines.
+- Global search for players, clubs, national teams, competitions, managers, stadiums.
+- Every name, badge or table row is clickable and opens a profile with a back button.
+Player profile: bio, nationality, age, height, foot, positions, attributes (technical, mental, physical, goalkeeping), condition, morale, form, personality, contract, value, wage, season and career stats, injury history, transfer history, honours. For my players: talk, train, set role, loan out, transfer list, renew, release.
+Club profile: history, stadium, reputation, division, squad, staff, finances (estimated for rivals), rivals, honours, fixtures, transfers.
+Competition profile: rules, table or bracket, fixtures, stats leaders, past winners, records.
+National team profile: squad, coach, ranking, fixtures, history.
+Tables: sortable columns, filters, sticky header.
+
+========================================
+PHASE 2 - LEAGUE PYRAMIDS
+========================================
+- Link all divisions of each country (England tiers 1-4; Spain, Italy, Germany, France, Egypt, Saudi Arabia, Morocco and others where reliable data exists).
+- Correct team counts, fixtures, points, tie-breakers, squad and foreign-player limits for each league.
+- Automatic promotion, relegation and playoffs exactly as the real 2026/27 rules.
+- All divisions are simulated every season with tables, results, stats and history.
+- Promotion and relegation change budgets, TV money, sponsors, wages (contract clauses), reputation, morale and player wishes to leave.
+
+========================================
+PHASE 3 - COMPETITIONS, DRAWS, CALENDAR
+========================================
+- Domestic cup, league cup and super cup per country.
+- UEFA Champions, Europa and Conference League (league phase, playoffs, knockouts); CAF Champions League and Confederation Cup (qualifiers, groups, knockouts); AFC, CONMEBOL and CONCACAF equivalents; Super Cups; Club World Cup in its real years.
+- Qualification comes from the previous season's results.
+- Draws with an animated screen: pots, seeding, country restrictions, bracket view.
+- Club calendar (month and list view): every match with competition, venue, home/away and result; friendlies, pre-season camps, international breaks, winter break, transfer windows. No date clashes; postpone and reschedule when needed.
+- Extra time, penalties, away-goal rules as currently applied, cards, suspensions and squad registration per competition.
+
+========================================
+PHASE 4 - MATCH DAY
+========================================
+Before: opponent report, predicted line-ups, weather, pitch, referee, press conference, team talk.
+2D engine: 22 players and ball with smooth movement; shape in and out of possession; pressing, marking, overlaps, off-ball runs, offside line; short and long passes, crosses, through balls, dribbles, tackles, shots, deflections, keeper saves, corners, free kicks, penalties, throw-ins, VAR.
+- The result is never shown in advance. Running clock, speed control, pause, highlight modes, replays.
+- Substitutions (5 in 3 windows, halftime free, extra sub in extra time where allowed), formation, roles, mentality, tempo, width, pressing, time wasting.
+- Touchline shouts and individual talks with reactions based on personality and morale.
+- Live ratings, stamina, injuries, possession, shots, xG, pass map, heat map.
+- Attributes, tactics, fatigue, familiarity, morale, weather and home crowd affect results.
+After: ratings, player of the match, analysis of why we won or lost, press, fan reaction, highlights of other results.
+Check over 500 simulated matches that goals, cards, injuries and upsets are realistic.
+
+========================================
+PHASE 5 - SQUAD, TACTICS, TRAINING, MEDICAL, YOUTH
+========================================
+- Tactics board with drag and drop, roles and duties, set-piece takers and routines, saved tactics, familiarity.
+- Weekly training plan, individual focus, new position training, coach quality effects.
+- Medical centre: injury types, recovery time, rehab choices, injury risk from overload, risk of rushing back.
+- Dressing room: captain, leaders, groups, mentoring, promises, complaints, unrest.
+- Youth: academy level, yearly intake, youth and reserve teams with matches, promote, loan, develop; potential shown as a scouting estimate.
+- Staff: assistant, coaches, physios, scouts, analyst, director of football; hire, fire, and advice quality depends on ability.
+
+========================================
+PHASE 6 - TRANSFERS AND SCOUTING
+========================================
+- Search every player in the game: name, position, age, nationality, club, league, attributes, potential, value, wage, contract expiry, foot, height, transfer/loan status. Saved filters, shortlist, comparison.
+- Scouting with assignments, time, cost and uncertainty.
+- Two-stage negotiation. Club: fee, installments, add-ons, sell-on, buy-back, swap plus cash, counter-offers, deadline, rival bids. Player and agent: wage, length, bonuses, agent fee, role, release clause, promises.
+- Loans: duration, wage split, optional or mandatory buy, playing-time clause, recall.
+- Acceptance depends on happiness, playing time, ambition, age, wage, club and league reputation, continental football and rivalry. Small clubs rarely attract stars. Every rejection shows a reason.
+- Free agents, pre-contracts, deadline day. AI clubs trade with each other and bid for my players.
+
+========================================
+PHASE 7 - ECONOMY, BOARD, CAREER
+========================================
+- One currency format. Values from thousands to over 100 million euros, very few at the top.
+- Separate transfer and wage budgets scaled by league, division and reputation.
+- Income: tickets, TV, sponsors, prize money, merchandise, sales. Costs: wages, staff, facilities, youth, travel, debts. Monthly reports and financial fair play.
+- Facilities and stadium upgrades that take time and money.
+- Board objectives with deadlines, rewards and penalties; fan expectations; warnings, sacking, job offers, interviews, national team jobs.
+- Inbox with read/unread and decisions that must be answered before continuing.
+- Manager reputation, licences, trophy cabinet, career history.
+
+========================================
+PHASE 8 - STATS, AWARDS, HISTORY
+========================================
+- Per player and competition: appearances, minutes, goals, assists, chances created, goal contributions, clean sheets, saves, ratings, cards.
+- Monthly and season awards per league: best player, goalkeeper, young player, manager, top scorer, best playmaker (assists), most contributions, team of the season.
+- Awards for continental and international tournaments.
+- World awards: Ballon d'Or, Kopa, Yashin, FIFA The Best, Puskas, best club, best coach: shortlists, voting based on performance and trophies, ceremony screen, history.
+- Records and hall of fame for players, clubs, competitions and my career.
+
+========================================
+PHASE 9 - DATA AND QUALITY
+========================================
+- Full 2026/27 squads and latest transfers: Egypt first, then other African leagues, then the rest, one league at a time. Per league report: clubs, player count, source, date checked, unverified items. No duplicate players. Separate data files.
+- Performance: fast with a large database (lazy loading, indexed search, background simulation).
+- Autosave, several save slots, export and import.
+- Simulate 3 full seasons and report bugs: fixtures, tables, promotion, cups, money, squad sizes, awards, saves.

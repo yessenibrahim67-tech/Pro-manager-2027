@@ -106,9 +106,19 @@ object MatchSimulationEngine {
         val form = GameConstants.FORMATIONS[session.liveFormationIndex.coerceIn(GameConstants.FORMATIONS.indices)]
         val ment = GameConstants.MENTALITY_EFFECTS[session.liveMentalityIndex.coerceIn(GameConstants.MENTALITY_EFFECTS.indices)]
         val press = GameConstants.DEF_EFFECTS[session.livePressingIndex.coerceIn(GameConstants.DEF_EFFECTS.indices)]
+        val tempoAtt = when (session.liveTempoIndex) { 0 -> 0.94; 2 -> 1.05; 3 -> 1.09; else -> 1.0 }
+        val tempoDef = when (session.liveTempoIndex) { 0 -> 0.95; 2 -> 1.04; 3 -> 1.08; else -> 1.0 }
+        val widthAtt = when (session.liveWidthIndex) { 0 -> 0.98; 2 -> 1.04; else -> 1.0 }
+        val wasteAtt = if (session.liveTimeWasting) 0.86 else 1.0
+        val wasteDef = if (session.liveTimeWasting) 0.90 else 1.0
+        val famFactor = (0.90 + session.atmosphere.tacticalFamiliarity * 0.14).coerceIn(0.95, 1.06)
 
-        val att = form.scoredFactor * ment.first * press.first * session.halftimeTalkAttackMult
-        val def = form.concededFactor * ment.second * press.second * session.halftimeTalkDefenseMult
+        val att = form.scoredFactor * ment.first * press.first *
+            session.preMatchTalkAttackMult * session.halftimeTalkAttackMult *
+            tempoAtt * widthAtt * wasteAtt * famFactor
+        val def = form.concededFactor * ment.second * press.second *
+            session.preMatchTalkDefenseMult * session.halftimeTalkDefenseMult *
+            tempoDef * wasteDef / famFactor.coerceAtLeast(0.95)
         return att to def
     }
 
@@ -153,23 +163,33 @@ object MatchSimulationEngine {
             val rippleSide = if (frame.triggerNetRipple) {
                 if (hl.attackingSide == 0) 1 else 0
             } else -1
-            // When the frame is GOAL_NET, commit the goal RIGHT AS the ball hits the net!
+            val varBanner = if (frame.isVarReview) "📺 مراجعة تقنية الفيديو VAR..." else session.varBannerText
+            val varTicks = if (frame.isVarReview) 2 else session.varBannerTicksLeft
             val withFrame = session.copy(
                 activeHighlight = updatedHl,
                 ambientBallX = frame.ballX,
                 ambientBallY = frame.ballY,
                 lastNetRippleSide = if (rippleSide != -1) rippleSide else session.lastNetRippleSide,
+                varBannerText = varBanner,
+                varBannerTicksLeft = varTicks,
             )
-            return if (frame.stepKind == HighlightStepKind.GOAL_NET && !hl.committed) {
+            // Never commit outcomes during replay playback or when VAR disallows the goal
+            return if (!session.isReplaying && frame.stepKind == HighlightStepKind.GOAL_NET && !hl.committed && !hl.varDisallowedGoal) {
                 commitHighlightOutcome(withFrame, keepHighlightOpen = true, random = random)
             } else {
                 withFrame
             }
         }
 
-        // Highlight finished: commit outcome if not yet committed, then clear highlight overlay
+        // Highlight finished: if replay, just clear without mutating score/stats
+        if (session.isReplaying) {
+            return session.copy(activeHighlight = null, isReplaying = false)
+        }
         val resolved = if (!hl.committed) commitHighlightOutcome(session, keepHighlightOpen = false, random = random) else session
-        return resolved.copy(activeHighlight = null)
+        return resolved.copy(
+            activeHighlight = null,
+            lastReplayHighlight = hl.copy(currentFrameIndex = 0, committed = true),
+        )
     }
 
     fun commitHighlightOutcome(
@@ -237,7 +257,47 @@ object MatchSimulationEngine {
             else stats.copy(awayFouls = stats.awayFouls + 1)
         }
 
-        if (hl.causesGoal) {
+        var analytics = MatchAtmosphereEngine.recordTouchAndPass(
+            session.analytics,
+            side = hl.attackingSide,
+            x = hl.toX,
+            y = hl.toY,
+            fromX = hl.fromX,
+            fromY = hl.fromY,
+        )
+        if (hl.causesVarCheck) {
+            analytics = analytics.copy(
+                varChecks = analytics.varChecks + 1,
+                varOverturned = analytics.varOverturned + if (hl.varDisallowedGoal) 1 else 0,
+            )
+        }
+        if (hl.causesOffside) {
+            analytics = if (hl.attackingSide == 0) analytics.copy(offsidesHome = analytics.offsidesHome + 1)
+            else analytics.copy(offsidesAway = analytics.offsidesAway + 1)
+        }
+        if (hl.causesPenalty) {
+            analytics = if (hl.attackingSide == 0) analytics.copy(penaltiesHome = analytics.penaltiesHome + 1)
+            else analytics.copy(penaltiesAway = analytics.penaltiesAway + 1)
+        }
+        if (hl.causesFreeKick) {
+            analytics = if (hl.attackingSide == 0) analytics.copy(freeKicksHome = analytics.freeKicksHome + 1)
+            else analytics.copy(freeKicksAway = analytics.freeKicksAway + 1)
+        }
+        if (hl.causesThrowIn) {
+            analytics = if (hl.attackingSide == 0) analytics.copy(throwInsHome = analytics.throwInsHome + 1)
+            else analytics.copy(throwInsAway = analytics.throwInsAway + 1)
+        }
+        if (hl.causesTackle) {
+            analytics = if (hl.attackingSide == 0) analytics.copy(tacklesAway = analytics.tacklesAway + 1)
+            else analytics.copy(tacklesHome = analytics.tacklesHome + 1)
+        }
+        var varBannerText = if (hl.causesVarCheck) {
+            if (hl.varDisallowedGoal) "📺 قرار VAR: إلغاء الهدف بداعي التسلل!"
+            else "📺 قرار VAR: تأكيد صحة الهدف/اللعبة"
+        } else session.varBannerText
+        var varBannerTicks = if (hl.causesVarCheck) 4 else session.varBannerTicksLeft
+
+        if (hl.causesGoal && !hl.varDisallowedGoal) {
             if (hl.attackingSide == 0) homeGoals++ else awayGoals++
             scorers[hl.primaryPlayerId] = (scorers[hl.primaryPlayerId] ?: 0) + 1
             if (atkIdx >= 0) {
@@ -385,6 +445,10 @@ object MatchSimulationEngine {
             momentumTimeline = timeline,
             myTeamMoraleLive = moraleLive,
             activeHighlight = if (keepHighlightOpen) hl.copy(committed = true) else null,
+            lastReplayHighlight = if (!keepHighlightOpen) hl.copy(currentFrameIndex = 0, committed = true) else session.lastReplayHighlight,
+            analytics = analytics,
+            varBannerText = varBannerText,
+            varBannerTicksLeft = varBannerTicks,
             quietMinutesSinceHighlight = 0,
         )
     }
@@ -408,11 +472,13 @@ object MatchSimulationEngine {
             return advanceHighlightStep(session, random)
         }
 
-        // Tick down goal/card flash banners
+        // Tick down goal/card/VAR flash banners
         val nextGoalTicks = (session.goalBannerTicksLeft - 1).coerceAtLeast(0)
         val nextCardTicks = (session.cardBannerTicksLeft - 1).coerceAtLeast(0)
+        val nextVarTicks = (session.varBannerTicksLeft - 1).coerceAtLeast(0)
         val clearGoalBanner = if (nextGoalTicks == 0) null else session.lastGoalBanner
         val clearCardBanner = if (nextCardTicks == 0) null else session.cardBanner
+        val clearVarBanner = if (nextVarTicks == 0) null else session.varBannerText
 
         val baseMinute = session.currentMinute
         val endRegular = if (session.phase == MatchPhase.FIRST_HALF) 45 else 90
@@ -498,9 +564,11 @@ object MatchSimulationEngine {
             else -> 1.0f
         }
         val myMentMult = 0.86f + session.liveMentalityIndex * 0.08f
+        val tempoStaminaMult = when (session.liveTempoIndex) { 0 -> 0.90f; 2 -> 1.12f; 3 -> 1.24f; else -> 1.0f }
+        val weatherStaminaMult = session.atmosphere.weather.staminaMult
 
         fun drainList(list: List<LivePlayerState>, isMyTeam: Boolean): List<LivePlayerState> {
-            val teamIntensity = if (isMyTeam) myPressMult * myMentMult else 1.0f
+            val teamIntensity = (if (isMyTeam) myPressMult * myMentMult * tempoStaminaMult else 1.0f) * weatherStaminaMult
             return list.map { p ->
                 if (!p.isOnPitch || p.redCard) p
                 else {
@@ -574,11 +642,21 @@ object MatchSimulationEngine {
         }
         val ambientY = (0.20f + random.nextFloat() * 0.60f).coerceIn(0.16f, 0.84f)
 
-        // Slight chance of a highlight spawning each minute (~22-28% or forced after 7 quiet minutes)
+        // Slight chance of a highlight spawning each minute adjusted by highlight mode & tempo
         val quiet = session.quietMinutesSinceHighlight + 1
         val pressTempoBonus = when (session.livePressingIndex) { 3 -> 0.04; 2 -> 0.02; 4 -> -0.02; else -> 0.0 }
-        val spawnProb = 0.21 + pressTempoBonus + if (quiet >= 6) 0.22 else 0.0
+        val modeBonus = session.highlightMode.spawnBonus
+        val timeWastePenalty = if (session.liveTimeWasting) -0.05 else 0.0
+        val spawnProb = (0.24 + pressTempoBonus + modeBonus + timeWastePenalty + if (quiet >= 6) 0.22 else 0.0).coerceIn(0.10, 0.52)
         val shouldSpawnHighlight = random.nextDouble() < spawnProb
+        val nextAnalytics = MatchAtmosphereEngine.recordTouchAndPass(
+            session.analytics,
+            side = ballSide,
+            x = ambientX,
+            y = ambientY,
+            fromX = session.ambientBallX,
+            fromY = session.ambientBallY,
+        )
 
         val updatedSession = workingSession.copy(
             currentMinute = nextMin,
@@ -594,6 +672,9 @@ object MatchSimulationEngine {
             cardBanner = clearCardBanner,
             cardBannerIsRed = cardBannerIsRedIfKept(clearCardBanner, session.cardBannerIsRed),
             cardBannerTicksLeft = nextCardTicks,
+            varBannerText = clearVarBanner,
+            varBannerTicksLeft = nextVarTicks,
+            analytics = nextAnalytics,
             feed = if (feedItems.isNotEmpty()) feedItems + session.feed else session.feed,
             quietMinutesSinceHighlight = quiet,
         )
@@ -660,13 +741,18 @@ object MatchSimulationEngine {
         val netX = if (attackingSide == 0) 0.99f else 0.01f
         val gkX = if (attackingSide == 0) 0.92f else 0.08f
         val atkClub = if (attackingSide == 0) session.homeTeamName else session.awayTeamName
+        val weather = session.atmosphere.weather
+        val pitch = session.atmosphere.pitch
+        val referee = session.atmosphere.refereeStrictness
+        val crowdBoost = if (attackingSide == 0) session.atmosphere.homeCrowdBoost else 1.0
 
-        // Check in-match injury first (weighted heavily by low stamina!)
+        // Check in-match injury first (weighted by low stamina & pitch condition)
         val tiredRiskCandidates = defPlayers + atkPlayers
         val lowestStaminaPlayer = tiredRiskCandidates.filter { it.group != "حارس" && !it.injured }.minByOrNull { it.stamina }
-        val injuryChance = if (lowestStaminaPlayer != null && lowestStaminaPlayer.stamina < 48f) 0.095
-        else if (lowestStaminaPlayer != null && lowestStaminaPlayer.stamina < 62f) 0.032
-        else 0.012
+        val baseInjuryChance = if (lowestStaminaPlayer != null && lowestStaminaPlayer.stamina < 48f) 0.028
+        else if (lowestStaminaPlayer != null && lowestStaminaPlayer.stamina < 62f) 0.011
+        else 0.004
+        val injuryChance = baseInjuryChance * pitch.injuryMult
         if (lowestStaminaPlayer != null && eventRoll < injuryChance) {
             val sideOfInjured = if (session.liveHomePlayers.any { it.playerId == lowestStaminaPlayer.playerId }) 0 else 1
             val injDef = GameConstants.INJURIES[random.nextInt(0, 3)]
@@ -702,22 +788,27 @@ object MatchSimulationEngine {
                 injuryMatchesOut = outLen,
                 targetPlayerIdForCardOrInjury = lowestStaminaPlayer.playerId,
                 targetSideForCardOrInjury = sideOfInjured,
+                fromX = bx, fromY = by, toX = bx, toY = by,
             )
         }
 
-        // Foul & Yellow/Red card highlight
-        if (eventRoll < injuryChance + foulProb) {
+        // Foul & Yellow/Red card highlight (scaled by referee strictness & weather)
+        val effFoulProb = foulProb * 1.65 * weather.foulMult * referee.foulMult
+        if (eventRoll < injuryChance + effFoulProb) {
             val defSide = 1 - attackingSide
             val isHard = defender.trait == "عصبي" || myHighPress || random.nextDouble() < 0.25
-            val directRed = random.nextDouble() < 0.035
-            val willYellow = !directRed && (isHard || random.nextDouble() < 0.55)
+            val directRed = random.nextDouble() < (0.010 * referee.cardMult)
+            val secondYellowDamp = if (defender.yellowCards >= 1) 0.42 else 1.0
+            val willYellow = !directRed && (random.nextDouble() < ((if (isHard) 0.72 else 0.56) * referee.cardMult * secondYellowDamp).coerceAtMost(0.92))
             val willRed = directRed || (willYellow && defender.yellowCards >= 1)
             val bx = (0.5f + dir * (0.08f + random.nextFloat() * 0.22f)).coerceIn(0.18f, 0.82f)
             val by = (0.22f + random.nextFloat() * 0.56f)
+            val isBoxFreeKick = abs(bx - goalX) < 0.24f
             val commentary = when {
-                directRed -> "🟥 طرد مباشر! تدخل عنيف جداً من ${GameEngine.shortName(defender.name)} والحكم يشهر البطاقة الحمراء!"
+                directRed -> "🟥 طرد مباشر! تدخل عنيف من ${GameEngine.shortName(defender.name)} والحكم يشهر البطاقة الحمراء!"
                 willRed -> "🟥 إنذار ثانٍ وطرد لـ ${GameEngine.shortName(defender.name)}! الفريق هيكمّل منقوص!"
-                willYellow -> "🟨 إنذار مستحق لـ ${GameEngine.shortName(defender.name)} بعد إعاقة ${GameEngine.shortName(shooter.name)}"
+                willYellow -> "🟨 إنذار لـ ${GameEngine.shortName(defender.name)} بعد إعاقة ${GameEngine.shortName(shooter.name)}"
+                isBoxFreeKick -> "⚠️ ركلة حرة خطيرة على مشارف المنطقة بعد مخالفة على ${GameEngine.shortName(shooter.name)}"
                 else -> "⚠️ مخالفة من ${GameEngine.shortName(defender.name)} ضد ${GameEngine.shortName(shooter.name)} في وسط الملعب"
             }
             return ActiveHighlight(
@@ -730,9 +821,9 @@ object MatchSimulationEngine {
                 secondaryPlayerName = defender.name,
                 frames = listOf(
                     HighlightFrame(
-                        HighlightStepKind.DRIBBLE, bx - dir * 0.08f, by, bx - dir * 0.08f, by,
+                        HighlightStepKind.TACKLE, bx - dir * 0.08f, by, bx - dir * 0.08f, by,
                         targetX = bx, targetY = by, attackingSide = attackingSide,
-                        lineText = "${GameEngine.shortName(shooter.name)} يحاول التقدم بالكرة...",
+                        lineText = "${GameEngine.shortName(shooter.name)} يحاول التقدم وسط ضغط ${GameEngine.shortName(defender.name)}...",
                         actorName = shooter.name,
                     ),
                     HighlightFrame(
@@ -745,21 +836,70 @@ object MatchSimulationEngine {
                 outcomeKind = when {
                     willRed -> MatchEventKind.RED_CARD
                     willYellow -> MatchEventKind.YELLOW_CARD
+                    isBoxFreeKick -> MatchEventKind.FREE_KICK
                     else -> MatchEventKind.FOUL
                 },
                 outcomeCommentary = commentary,
-                outcomeBadge = if (willRed) "طرد" else if (willYellow) "إنذار" else "خطأ",
+                outcomeBadge = if (willRed) "طرد" else if (willYellow) "إنذار" else if (isBoxFreeKick) "ركلة حرة" else "خطأ",
                 causesFoul = true,
                 causesYellowCard = willYellow,
                 causesRedCard = directRed,
+                causesFreeKick = isBoxFreeKick,
+                causesTackle = true,
                 targetPlayerIdForCardOrInjury = defender.playerId,
                 targetSideForCardOrInjury = defSide,
+                fromX = bx - dir * 0.08f, fromY = by, toX = bx, toY = by,
             )
         }
 
-        // Build-up & Shot Highlight!
-        val strengthRatio = (atkStr / defStr.coerceAtLeast(35.0)).pow(2.1).coerceIn(0.45, 2.35)
-        val chanceType = random.nextInt(3) // 0=through ball, 1=wing cross, 2=individual dribble/long shot
+        // Occasional non-shot tactical moment: offside trap or throw-in
+        val tacticalMomentThreshold = injuryChance + effFoulProb + 0.085
+        if (eventRoll < tacticalMomentThreshold) {
+            val isOffside = random.nextBoolean()
+            val lineX = if (attackingSide == 0) 0.72f + random.nextFloat() * 0.08f else 0.20f + random.nextFloat() * 0.08f
+            val bx = if (isOffside) lineX + dir * 0.03f else (0.35f + random.nextFloat() * 0.30f)
+            val by = if (isOffside) (0.30f + random.nextFloat() * 0.40f) else if (random.nextBoolean()) 0.04f else 0.96f
+            return ActiveHighlight(
+                id = UUID.randomUUID().toString(),
+                minute = minute,
+                stoppageMinute = stoppage,
+                attackingSide = attackingSide,
+                primaryPlayerId = shooter.playerId,
+                primaryPlayerName = shooter.name,
+                secondaryPlayerName = passer.name,
+                frames = listOf(
+                    HighlightFrame(
+                        stepKind = if (isOffside) HighlightStepKind.OFFSIDE else HighlightStepKind.THROW_IN,
+                        ballX = bx, ballY = by, actorX = bx - dir * 0.08f, actorY = by,
+                        targetX = bx, targetY = by, attackingSide = attackingSide,
+                        lineText = if (isOffside) "راية التسلل ترتفع على ${GameEngine.shortName(shooter.name)}!" else "رمية تماس سريعة لبناء هجمة على الطرف",
+                        actorName = if (isOffside) shooter.name else passer.name,
+                        offsideLineX = if (isOffside) lineX else null,
+                    )
+                ),
+                outcomeKind = if (isOffside) MatchEventKind.OFFSIDE else MatchEventKind.THROW_IN,
+                outcomeCommentary = if (isOffside) {
+                    "🚩 تسلل على ${GameEngine.shortName(shooter.name)} بعد مصيدة دفاعية ذكية"
+                } else {
+                    "↩️ رمية تماس لـ $atkClub ينفذها ${GameEngine.shortName(passer.name)}"
+                },
+                outcomeBadge = if (isOffside) "تسلل" else "تماس",
+                causesOffside = isOffside,
+                causesThrowIn = !isOffside,
+                fromX = bx - dir * 0.08f, fromY = by, toX = bx, toY = by,
+            )
+        }
+
+        // Build-up & Shot Highlight (includes through ball, cross, overlap, corner, free kick, penalty, deflection, VAR!)
+        val strengthRatio = (atkStr / defStr.coerceAtLeast(35.0)).pow(1.65).coerceIn(0.48, 2.05)
+        val chanceRoll = random.nextDouble()
+        val chanceType = when {
+            chanceRoll < 0.016 -> 4 // realistic penalty rate (~0.25-0.32 per match)
+            chanceRoll < 0.14 -> 3 // corner / free kick set-piece
+            chanceRoll < 0.43 -> 0 // through ball
+            chanceRoll < 0.72 -> 1 // wing cross / overlap
+            else -> 2 // dribble / edge-of-box shot
+        }
         val laneY = when (chanceType) {
             1 -> if (random.nextBoolean()) 0.14f else 0.86f
             else -> (0.28f + random.nextFloat() * 0.44f)
@@ -770,20 +910,29 @@ object MatchSimulationEngine {
 
         // Realistic xG per chance quality
         val baseXg = when (chanceType) {
-            0 -> 0.18 + random.nextDouble() * 0.22 // one-on-one / through ball
-            1 -> 0.11 + random.nextDouble() * 0.16 // header from cross
-            else -> 0.06 + random.nextDouble() * 0.14 // dribble / edge of box
+            4 -> 0.72 // penalty kick
+            3 -> 0.09 + random.nextDouble() * 0.14 // corner / free kick
+            0 -> 0.17 + random.nextDouble() * 0.21 // one-on-one / through ball
+            1 -> 0.10 + random.nextDouble() * 0.15 // header from cross / overlap
+            else -> 0.06 + random.nextDouble() * 0.12 // dribble / edge of box
         }
         val shooterQuality = ((shooter.baseRating - 55) / 50.0).coerceIn(0.1, 0.9)
         val talkAdj = shooter.talkModifier.toDouble()
         val staminaAdj = (shooter.stamina / 100.0) * 0.12 + 0.88
         val gkSaveFactor = ((keeper.baseRating - 58) / 80.0).coerceIn(0.0, 0.35)
+        val envFactor = weather.xgMult * pitch.xgMult * crowdBoost
 
-        val finalXg = (baseXg * tacFactor * (0.78 + 0.42 * strengthRatio) * staminaAdj * (1.0 + talkAdj)).coerceIn(0.04, 0.68)
-        val scoreProb = (finalXg * (0.78 + shooterQuality * 0.38 - gkSaveFactor * 0.55)).coerceIn(0.05, 0.58)
-        val isBigChance = finalXg >= 0.28
+        val finalXg = (baseXg * tacFactor * envFactor * (0.78 + 0.42 * strengthRatio) * staminaAdj * (1.0 + talkAdj))
+            .coerceIn(0.04, if (chanceType == 4) 0.80 else 0.60)
+        val rawScoreProb = if (chanceType == 4) {
+            (0.76 + (shooterQuality - 0.5) * 0.16 - gkSaveFactor * 0.25).coerceIn(0.55, 0.88)
+        } else {
+            (finalXg * (0.58 + shooterQuality * 0.26 - gkSaveFactor * 0.50)).coerceIn(0.03, 0.48)
+        }
+        val isBigChance = finalXg >= 0.28 || chanceType == 4
 
         val shotRoll = random.nextDouble()
+        val isDeflected = chanceType != 4 && random.nextDouble() < 0.14
         val outcomeKind: MatchEventKind
         val isGoal: Boolean
         val isOnTarget: Boolean
@@ -794,21 +943,25 @@ object MatchSimulationEngine {
         val finalFrameLine: String
 
         when {
-            shotRoll < scoreProb -> {
-                outcomeKind = MatchEventKind.GOAL
+            shotRoll < rawScoreProb -> {
+                outcomeKind = if (chanceType == 4) MatchEventKind.PENALTY else MatchEventKind.GOAL
                 isGoal = true
                 isOnTarget = true
                 isCorner = false
                 finalBallY = if (random.nextBoolean()) 0.44f else 0.56f
                 diveY = 1f - finalBallY
-                finalFrameLine = "الكورة في الشباك! جووووول!"
-                outcomeText = listOf(
-                    "جوووووول! ${GameEngine.shortName(shooter.name)} يمزّق الشباك بهدف عالمي لـ $atkClub!",
-                    "هدف رائع! ${GameEngine.shortName(shooter.name)} يسجل بعد تمريرة ذكية من ${GameEngine.shortName(passer.name)}!",
-                    "في المرمى! ${GameEngine.shortName(shooter.name)} يحسمها بثقة ويفرح جماهير $atkClub!",
-                ).random(random)
+                finalFrameLine = if (chanceType == 4) "جووول من ركلة جزاء!" else "الكورة في الشباك! جووووول!"
+                outcomeText = if (chanceType == 4) {
+                    "⚽ جوووول! ${GameEngine.shortName(shooter.name)} ينفذ ركلة الجزاء بنجاح لـ $atkClub!"
+                } else {
+                    listOf(
+                        "جوووووول! ${GameEngine.shortName(shooter.name)} يمزّق الشباك بهدف عالمي لـ $atkClub!",
+                        "هدف رائع! ${GameEngine.shortName(shooter.name)} يسجل بعد تمريرة ذكية من ${GameEngine.shortName(passer.name)}!",
+                        "في المرمى! ${GameEngine.shortName(shooter.name)} يحسمها بثقة ويفرح جماهير $atkClub!",
+                    ).random(random)
+                }
             }
-            shotRoll < scoreProb + 0.30 -> {
+            shotRoll < rawScoreProb + 0.31 -> {
                 outcomeKind = MatchEventKind.SAVE
                 isGoal = false
                 isOnTarget = true
@@ -819,15 +972,19 @@ object MatchSimulationEngine {
                 outcomeText = "🧤 تصدي خرافي من ${GameEngine.shortName(keeper.name)} لتسديدة ${GameEngine.shortName(shooter.name)}" +
                     if (isCorner) " وتخرج لركنية!" else "!"
             }
-            shotRoll < scoreProb + 0.39 -> {
-                outcomeKind = MatchEventKind.WOODWORK
+            shotRoll < rawScoreProb + 0.40 -> {
+                outcomeKind = if (isDeflected) MatchEventKind.DEFLECTION else MatchEventKind.WOODWORK
                 isGoal = false
                 isOnTarget = false
-                isCorner = false
+                isCorner = isDeflected
                 finalBallY = if (random.nextBoolean()) 0.39f else 0.61f
                 diveY = 0.5f
-                finalFrameLine = "يا خبر! في العارضة!"
-                outcomeText = "💥 العارضة تحرم ${GameEngine.shortName(shooter.name)} من هدف محقق لـ $atkClub!"
+                finalFrameLine = if (isDeflected) "ارتداد من المدافع وتخرج لركنية!" else "يا خبر! في العارضة!"
+                outcomeText = if (isDeflected) {
+                    "🛡️ تسديدة ${GameEngine.shortName(shooter.name)} ترتد من الدفاع وتتحول لركنية"
+                } else {
+                    "💥 العارضة تحرم ${GameEngine.shortName(shooter.name)} من هدف محقق لـ $atkClub!"
+                }
             }
             else -> {
                 outcomeKind = MatchEventKind.MISS
@@ -841,30 +998,50 @@ object MatchSimulationEngine {
             }
         }
 
-        // Build multi-frame build-up sequence (NO SPOILERS in frames 0..2!)
+        // Occasional VAR check on goals (borderline offside check ~13% of open-play goals, overturned ~35% of checks)
+        val hasVarCheck = isGoal && chanceType != 4 && random.nextDouble() < 0.13
+        val varOverturned = hasVarCheck && random.nextDouble() < 0.35
+        val finalCausesGoal = isGoal && !varOverturned
+        val finalOutcomeKind = if (varOverturned) MatchEventKind.VAR else outcomeKind
+        val finalOutcomeText = if (varOverturned) {
+            "📺 بعد مراجعة VAR: إلغاء هدف ${GameEngine.shortName(shooter.name)} بداعي التسلل!"
+        } else if (hasVarCheck) {
+            "$outcomeText (📺 VAR أكد صحة الهدف)"
+        } else outcomeText
+
         val buildLine = when (chanceType) {
+            4 -> "صافرة ركلة جزاء لـ $atkClub! ${GameEngine.shortName(shooter.name)} يتقدم للتنفيذ"
+            3 -> "ركلة ركنية/حرة خطيرة لـ $atkClub ينفذها ${GameEngine.shortName(passer.name)}"
             0 -> "بداية هجمة منظمة من ${GameEngine.shortName(passer.name)} في وسط الملعب..."
-            1 -> "انطلاقة سريعة على الطرف من ${GameEngine.shortName(passer.name)}!"
+            1 -> "انطلاقة سريعة وتداخل (Overlap) على الطرف من ${GameEngine.shortName(passer.name)}!"
             else -> "${GameEngine.shortName(shooter.name)} يستلم الكرة ويبحث عن ثغرة..."
         }
         val moveLine = when (chanceType) {
+            4 -> "الكل يحبس أنفاسه أمام علامة الجزاء!"
+            3 -> "الكرة تعبر داخل منطقة الجزاء وسط ازدحام..."
             0 -> "تمريرة بينية قاتلة نحو ${GameEngine.shortName(shooter.name)} داخل المنطقة!"
             1 -> "عرضية متقنة من ${GameEngine.shortName(passer.name)} على رأس ${GameEngine.shortName(shooter.name)}!"
             else -> "${GameEngine.shortName(shooter.name)} يراوغ الدفاع ويقترب من المرمى!"
         }
-        val shotLine = "تسديدة قوية من ${GameEngine.shortName(shooter.name)} باتجاه المرمى!"
+        val shotLine = if (isDeflected && !isGoal) "تسديدة تغيّر اتجاهها بعد لمسة مدافع!" else "تسديدة قوية من ${GameEngine.shortName(shooter.name)} باتجاه المرمى!"
 
         val endBallX = if (isGoal) netX else if (outcomeKind == MatchEventKind.SAVE) gkX else goalX
-        val endStepKind = when (outcomeKind) {
-            MatchEventKind.GOAL -> HighlightStepKind.GOAL_NET
-            MatchEventKind.SAVE -> HighlightStepKind.SAVE
-            MatchEventKind.WOODWORK -> HighlightStepKind.WOODWORK
+        val endStepKind = when {
+            chanceType == 4 && isGoal -> HighlightStepKind.GOAL_NET
+            isDeflected && outcomeKind == MatchEventKind.DEFLECTION -> HighlightStepKind.DEFLECTION
+            outcomeKind == MatchEventKind.GOAL -> HighlightStepKind.GOAL_NET
+            outcomeKind == MatchEventKind.SAVE -> HighlightStepKind.SAVE
+            outcomeKind == MatchEventKind.WOODWORK -> HighlightStepKind.WOODWORK
             else -> HighlightStepKind.MISS
         }
 
-        val frames = listOf(
+        val baseFrames = mutableListOf(
             HighlightFrame(
-                stepKind = HighlightStepKind.BUILD_UP,
+                stepKind = when (chanceType) {
+                    4 -> HighlightStepKind.PENALTY
+                    3 -> HighlightStepKind.CORNER
+                    else -> HighlightStepKind.BUILD_UP
+                },
                 ballX = midX,
                 ballY = laneY,
                 actorX = midX,
@@ -874,9 +1051,16 @@ object MatchSimulationEngine {
                 attackingSide = attackingSide,
                 lineText = buildLine,
                 actorName = passer.name,
+                isOverlap = chanceType == 1,
             ),
             HighlightFrame(
-                stepKind = when (chanceType) { 0 -> HighlightStepKind.PASS; 1 -> HighlightStepKind.CROSS; else -> HighlightStepKind.DRIBBLE },
+                stepKind = when (chanceType) {
+                    4 -> HighlightStepKind.PENALTY
+                    3 -> HighlightStepKind.CROSS
+                    0 -> HighlightStepKind.THROUGH_BALL
+                    1 -> HighlightStepKind.CROSS
+                    else -> HighlightStepKind.DRIBBLE
+                },
                 ballX = boxX,
                 ballY = boxY,
                 actorX = midX,
@@ -885,9 +1069,11 @@ object MatchSimulationEngine {
                 targetY = boxY,
                 attackingSide = attackingSide,
                 lineText = moveLine,
-                showPassLine = chanceType != 2,
+                showPassLine = chanceType != 2 && chanceType != 4,
                 actorName = passer.name,
                 secondaryName = shooter.name,
+                offsideLineX = if (chanceType == 0) boxX - dir * 0.02f else null,
+                isOverlap = chanceType == 1,
             ),
             HighlightFrame(
                 stepKind = HighlightStepKind.SHOT,
@@ -914,12 +1100,30 @@ object MatchSimulationEngine {
                 attackingSide = attackingSide,
                 lineText = finalFrameLine,
                 showShotArc = true,
-                triggerNetRipple = isGoal,
+                triggerNetRipple = finalCausesGoal,
                 actorName = shooter.name,
                 secondaryName = keeper.name,
                 keeperDiveY = diveY,
             ),
         )
+        if (hasVarCheck) {
+            baseFrames.add(
+                HighlightFrame(
+                    stepKind = HighlightStepKind.VAR_CHECK,
+                    ballX = endBallX,
+                    ballY = finalBallY,
+                    actorX = boxX,
+                    actorY = boxY,
+                    targetX = endBallX,
+                    targetY = finalBallY,
+                    attackingSide = attackingSide,
+                    lineText = if (varOverturned) "📺 قرار VAR: إلغاء الهدف للتسلل!" else "📺 قرار VAR: الهدف صحيح واحتسابه رسمياً!",
+                    isVarReview = true,
+                    offsideLineX = boxX - dir * 0.01f,
+                    actorName = shooter.name,
+                )
+            )
+        }
 
         return ActiveHighlight(
             id = UUID.randomUUID().toString(),
@@ -930,16 +1134,31 @@ object MatchSimulationEngine {
             primaryPlayerName = shooter.name,
             secondaryPlayerName = passer.name,
             keeperName = keeper.name,
-            frames = frames,
+            frames = baseFrames,
             xg = (finalXg * 100.0).roundToInt() / 100.0,
-            outcomeKind = outcomeKind,
-            outcomeCommentary = outcomeText,
-            outcomeBadge = if (isGoal) "هدف" else if (isBigChance) "فرصة كبيرة" else "",
-            causesGoal = isGoal,
+            outcomeKind = finalOutcomeKind,
+            outcomeCommentary = finalOutcomeText,
+            outcomeBadge = when {
+                varOverturned -> "VAR إلغاء"
+                hasVarCheck -> "VAR تأكيد"
+                chanceType == 4 -> "ركلة جزاء"
+                finalCausesGoal -> "هدف"
+                isBigChance -> "فرصة كبيرة"
+                chanceType == 3 -> "ثابتة"
+                else -> ""
+            },
+            causesGoal = finalCausesGoal,
             causesShot = true,
-            causesShotOnTarget = isOnTarget,
+            causesShotOnTarget = isOnTarget && !varOverturned,
             causesBigChance = isBigChance,
-            causesCorner = isCorner,
+            causesCorner = isCorner || chanceType == 3,
+            causesPenalty = chanceType == 4,
+            causesVarCheck = hasVarCheck,
+            varDisallowedGoal = varOverturned,
+            fromX = midX,
+            fromY = laneY,
+            toX = boxX,
+            toY = boxY,
         )
     }
 

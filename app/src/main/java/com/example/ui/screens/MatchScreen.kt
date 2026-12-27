@@ -118,6 +118,13 @@ fun MatchScreen(
     onAnswerPress: (questionId: String, answerId: String) -> Unit,
     onFinishHome: () -> Unit,
     onFinishTable: () -> Unit,
+    onSetHighlightMode: (com.example.data.model.HighlightMode) -> Unit = {},
+    onReplayLastHighlight: () -> Unit = {},
+    onChangeLiveTempo: (Int) -> Unit = {},
+    onChangeLiveWidth: (Int) -> Unit = {},
+    onToggleLiveTimeWasting: () -> Unit = {},
+    onPreMatchTalk: (Int) -> Unit = {},
+    onAnswerPrePress: (questionId: String, answerId: String) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     Box(modifier = modifier.fillMaxSize()) {
@@ -128,7 +135,14 @@ fun MatchScreen(
         )
 
         when (session.phase) {
-            MatchPhase.PREVIEW -> MatchPreviewView(session, onKickoff, onOpenSquad, onFinishHome)
+            MatchPhase.PREVIEW -> MatchPreviewView(
+                session = session,
+                onKickoff = onKickoff,
+                onOpenSquad = onOpenSquad,
+                onBack = onFinishHome,
+                onPreMatchTalk = onPreMatchTalk,
+                onAnswerPrePress = onAnswerPrePress,
+            )
             MatchPhase.FIRST_HALF, MatchPhase.SECOND_HALF -> LiveBroadcastMatchView(
                 session = session,
                 onCycleSpeed = onCycleSpeed,
@@ -143,6 +157,11 @@ fun MatchScreen(
                 onChangeLivePressing = onChangeLivePressing,
                 onTouchlineShout = onTouchlineShout,
                 onIndividualTalk = onIndividualTalk,
+                onSetHighlightMode = onSetHighlightMode,
+                onReplayLastHighlight = onReplayLastHighlight,
+                onChangeLiveTempo = onChangeLiveTempo,
+                onChangeLiveWidth = onChangeLiveWidth,
+                onToggleLiveTimeWasting = onToggleLiveTimeWasting,
             )
             MatchPhase.HALFTIME -> HalftimeDressingRoomView(
                 session = session,
@@ -169,6 +188,8 @@ private fun MatchPreviewView(
     onKickoff: () -> Unit,
     onOpenSquad: () -> Unit,
     onBack: () -> Unit,
+    onPreMatchTalk: (Int) -> Unit,
+    onAnswerPrePress: (questionId: String, answerId: String) -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -303,6 +324,14 @@ private fun MatchPreviewView(
             }
         }
 
+        // Phase 4: Weather, pitch, referee, crowd, derby & opponent report
+        com.example.ui.screens.match.PreMatchAtmosphereStrip(session = session)
+        com.example.ui.screens.match.PreMatchPrepPanels(
+            session = session,
+            onPreMatchTalk = onPreMatchTalk,
+            onAnswerPrePress = onAnswerPrePress,
+        )
+
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Button(
                 onClick = onKickoff,
@@ -343,6 +372,11 @@ private fun LiveBroadcastMatchView(
     onChangeLivePressing: (Int) -> Unit,
     onTouchlineShout: (TouchlineShoutType) -> Unit,
     onIndividualTalk: (String, IndividualTalkType) -> Unit,
+    onSetHighlightMode: (com.example.data.model.HighlightMode) -> Unit,
+    onReplayLastHighlight: () -> Unit,
+    onChangeLiveTempo: (Int) -> Unit,
+    onChangeLiveWidth: (Int) -> Unit,
+    onToggleLiveTimeWasting: () -> Unit,
 ) {
     var consoleTab by remember { mutableIntStateOf(0) }
     var showSubDialog by remember { mutableStateOf(false) }
@@ -419,14 +453,15 @@ private fun LiveBroadcastMatchView(
             }
         }
 
-        // Goal / Card Flash Banner
+        // Goal / Card / VAR Flash Banner
         AnimatedVisibility(
-            visible = session.lastGoalBanner != null || session.cardBanner != null,
+            visible = session.lastGoalBanner != null || session.cardBanner != null || session.varBannerText != null,
             enter = fadeIn() + scaleIn(initialScale = 0.92f),
             exit = fadeOut() + scaleOut(),
         ) {
             val isGoal = session.lastGoalBanner != null
-            val bannerText = session.lastGoalBanner ?: session.cardBanner.orEmpty()
+            val isVar = !isGoal && session.cardBanner == null && session.varBannerText != null
+            val bannerText = session.lastGoalBanner ?: session.cardBanner ?: session.varBannerText.orEmpty()
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
@@ -434,6 +469,7 @@ private fun LiveBroadcastMatchView(
                     .clip(RoundedCornerShape(10.dp))
                     .background(
                         if (isGoal) Brush.horizontalGradient(listOf(PitchEmeraldDeep, ChampionGold, PitchEmeraldDeep))
+                        else if (isVar) Brush.horizontalGradient(listOf(VoidNavy, BroadcastCyan, VoidNavy))
                         else if (session.cardBannerIsRed) Brush.horizontalGradient(listOf(VoidNavy, AlertCrimson, VoidNavy))
                         else Brush.horizontalGradient(listOf(VoidNavy, ChampionGold.copy(alpha = 0.7f), VoidNavy))
                     )
@@ -468,6 +504,45 @@ private fun LiveBroadcastMatchView(
                         .fillMaxWidth()
                         .weight(1f),
                 )
+                // Highlight mode chips + Replay button
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    com.example.data.model.HighlightMode.entries.forEach { mode ->
+                        val active = session.highlightMode == mode
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (active) BroadcastCyan.copy(alpha = 0.22f) else VoidNavy.copy(alpha = 0.72f),
+                            border = BorderStroke(1.dp, if (active) BroadcastCyan else CardStroke),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { onSetHighlightMode(mode) }
+                                .testTag("highlight_mode_${mode.name.lowercase()}"),
+                        ) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 4.dp)) {
+                                Text(mode.label, fontSize = 9.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Normal, color = if (active) BroadcastCyan else TextSecondary, maxLines = 1)
+                            }
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (session.lastReplayHighlight != null && !session.isReplaying) ChampionGold.copy(alpha = 0.2f) else VoidNavy.copy(alpha = 0.45f),
+                        border = BorderStroke(1.dp, if (session.lastReplayHighlight != null) ChampionGold else CardStroke),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(enabled = session.lastReplayHighlight != null && !session.isReplaying, onClick = onReplayLastHighlight)
+                            .testTag("replay_last_highlight_button"),
+                    ) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
+                            Text("⏪ إعادة", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = if (session.lastReplayHighlight != null) ChampionGold else TextSecondary, maxLines = 1)
+                        }
+                    }
+                }
                 MomentumWaveBar(
                     timeline = session.momentumTimeline,
                     homeColor = Color(session.homeColorHex),
@@ -492,6 +567,9 @@ private fun LiveBroadcastMatchView(
                 onChangeMentality = onChangeLiveMentality,
                 onChangePressing = onChangeLivePressing,
                 onIndividualTalk = onIndividualTalk,
+                onChangeTempo = onChangeLiveTempo,
+                onChangeWidth = onChangeLiveWidth,
+                onToggleTimeWasting = onToggleLiveTimeWasting,
                 modifier = Modifier.width(316.dp),
             )
         }

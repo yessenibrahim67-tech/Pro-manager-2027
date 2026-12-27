@@ -58,15 +58,26 @@ enum class MarketScope(val label: String) {
     ALL("العالم كله"),
     LEAGUE("دوريّي فقط"),
     ABROAD("خارج الدوري"),
+    MY_CLUB("فريقي"),
     SHORTLIST("المختصرة"),
 }
 
 enum class MarketSortBy(val label: String) {
     RATING("القوة"),
     POTENTIAL("الإمكانية"),
-    PRICE("السعر"),
+    PRICE("القيمة"),
+    WAGE("الراتب"),
     AGE("السن"),
     CONTRACT("العقد"),
+    NAME("الاسم"),
+}
+
+enum class MarketStatusFilter(val label: String) {
+    ALL("كل الحالات"),
+    TRANSFER_LISTED("معروض للبيع"),
+    LOAN_LISTED("معروض للإعارة"),
+    UNHAPPY("غير سعيد"),
+    EXPIRING("عقد ينتهي"),
 }
 
 enum class MarketAgeFilter(val label: String) {
@@ -232,15 +243,38 @@ data class PendingTransfer(
     val arrivesOnWindow: String,
 )
 
+data class SavedMarketFilter(
+    val id: String,
+    val name: String,
+    val filters: MarketFilters,
+)
+
 data class MarketFilters(
     val scope: MarketScope = MarketScope.ALL,
     val leagueFilter: String = "الكل",
+    val clubFilter: String = "الكل",
     val groupFilter: String = "الكل",
+    val positionFilter: String = "الكل",
+    val nationalityFilter: String = "الكل",
     val ageFilter: MarketAgeFilter = MarketAgeFilter.ALL,
+    val minAge: Int = 16,
+    val maxAge: Int = 45,
     val maxPriceMillions: Int = 250,
-    val minRating: Int = 50,
+    val minValueMillions: Double = 0.0,
+    val maxValueMillions: Double = 250.0,
+    val maxWageMillions: Double = 50.0,
+    val minRating: Int = 45,
+    val minPotential: Int = 45,
+    val contractExpiryMaxYears: Int = 5,
+    val preferredFootFilter: String = "الكل",
+    val minHeightCm: Int = 155,
+    val maxHeightCm: Int = 210,
+    val statusFilter: MarketStatusFilter = MarketStatusFilter.ALL,
+    val attrKey: String = "الكل",
+    val minAttrValue: Int = 0,
     val onlyExpiringContract: Boolean = false,
     val onlyListedOrUnhappy: Boolean = false,
+    val includeMyClub: Boolean = true,
     val sortBy: MarketSortBy = MarketSortBy.RATING,
     val sortAsc: Boolean = false,
 )
@@ -270,6 +304,10 @@ data class DeepMarketListing(
     val interestLevel: String = "متوسط", // "مرتفع", "متوسط", "منخفض", "صعب جداً"
     val activeRivalBids: Int = 0,
     val isBeingScouted: Boolean = false,
+    val marketValueMillions: Double = 0.0,
+    val askingPriceMillions: Double = 0.0,
+    val isLoanListed: Boolean = false,
+    val isMyClub: Boolean = false,
 )
 
 data class InboundLoanContract(

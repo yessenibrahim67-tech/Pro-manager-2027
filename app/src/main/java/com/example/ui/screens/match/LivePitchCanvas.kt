@@ -336,6 +336,23 @@ fun LivePitchStage(
                         style = Stroke(width = 2.5.dp.toPx()),
                     )
                 }
+                if (currentFrame.offsideLineX != null) {
+                    val ox = px(currentFrame.offsideLineX)
+                    drawLine(
+                        color = AlertCrimson.copy(alpha = 0.85f),
+                        start = Offset(ox, padY),
+                        end = Offset(ox, padY + pH),
+                        strokeWidth = 2.dp.toPx(),
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 8f), 0f),
+                    )
+                }
+                if (currentFrame.stepKind == HighlightStepKind.VAR_CHECK || currentFrame.isVarReview) {
+                    drawRect(
+                        color = BroadcastCyan.copy(alpha = 0.14f + pulse * 0.08f),
+                        topLeft = Offset(padX, padY),
+                        size = Size(pW, pH),
+                    )
+                }
                 if (currentFrame.stepKind == HighlightStepKind.INJURY_STOP) {
                     val ic = Offset(px(currentFrame.ballX), py(currentFrame.ballY))
                     drawCircle(
@@ -384,7 +401,21 @@ fun LivePitchStage(
                         reds = session.stats.homeReds,
                         formation = GameConstants.FORMATIONS[homeFormation.coerceIn(GameConstants.FORMATIONS.indices)].name,
                     )
-                    if (session.isPaused) {
+                    if (session.isReplaying) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = BroadcastCyan.copy(alpha = 0.25f),
+                            border = BorderStroke(1.dp, BroadcastCyan),
+                        ) {
+                            Text(
+                                text = "⏪ إعادة اللقطة",
+                                color = BroadcastCyan,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            )
+                        }
+                    } else if (session.isPaused) {
                         Surface(
                             shape = RoundedCornerShape(8.dp),
                             color = WarnAmber.copy(alpha = 0.25f),
@@ -423,13 +454,25 @@ fun LivePitchStage(
 
             val badgeColor = when (currentFrame?.stepKind) {
                 HighlightStepKind.GOAL_NET -> ChampionGold
-                HighlightStepKind.SHOT, HighlightStepKind.SAVE, HighlightStepKind.WOODWORK -> AlertCrimson
-                HighlightStepKind.PASS, HighlightStepKind.CROSS, HighlightStepKind.DRIBBLE -> BroadcastCyan
-                HighlightStepKind.INJURY_STOP, HighlightStepKind.FOUL_CARD -> WarnAmber
+                HighlightStepKind.VAR_CHECK -> BroadcastCyan
+                HighlightStepKind.PENALTY -> ChampionGold
+                HighlightStepKind.SHOT, HighlightStepKind.DEFLECTION, HighlightStepKind.SAVE, HighlightStepKind.WOODWORK -> AlertCrimson
+                HighlightStepKind.PASS, HighlightStepKind.THROUGH_BALL, HighlightStepKind.CROSS, HighlightStepKind.DRIBBLE, HighlightStepKind.CORNER, HighlightStepKind.FREE_KICK -> BroadcastCyan
+                HighlightStepKind.OFFSIDE, HighlightStepKind.TACKLE, HighlightStepKind.INJURY_STOP, HighlightStepKind.FOUL_CARD -> WarnAmber
+                HighlightStepKind.THROW_IN -> PitchEmerald
                 else -> PitchEmerald
             }
             val badgeLabel = when (currentFrame?.stepKind) {
                 HighlightStepKind.GOAL_NET -> "هدف!"
+                HighlightStepKind.VAR_CHECK -> "VAR"
+                HighlightStepKind.PENALTY -> "ركلة جزاء"
+                HighlightStepKind.FREE_KICK -> "ركلة حرة"
+                HighlightStepKind.CORNER -> "ركنية"
+                HighlightStepKind.THROW_IN -> "رمية تماس"
+                HighlightStepKind.OFFSIDE -> "تسلل"
+                HighlightStepKind.DEFLECTION -> "ارتداد"
+                HighlightStepKind.TACKLE -> "افتكاك"
+                HighlightStepKind.THROUGH_BALL -> "بينية"
                 HighlightStepKind.SHOT -> "تسديدة"
                 HighlightStepKind.SAVE -> "تصدي"
                 HighlightStepKind.WOODWORK -> "عارضة"

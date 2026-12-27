@@ -14,6 +14,7 @@ import com.example.data.engine.MatchSimulationEngine
 import com.example.data.engine.MedicalCentreEngine
 import com.example.data.engine.RemoteTeamEntry
 import com.example.data.engine.TransferEngine
+import com.example.data.engine.ValuationEngine
 import com.example.data.engine.WorldCatalog
 import com.example.data.engine.WorldTransferCatalog
 import com.example.data.model.CareerSlotMeta
@@ -23,6 +24,7 @@ import com.example.data.model.GameState
 import com.example.data.model.IndividualTalkType
 import com.example.data.model.JobOffer
 import com.example.data.model.LiveMatchSession
+import com.example.data.model.LoanBuyOption
 import com.example.data.model.MarketFilters
 import com.example.data.model.MatchPhase
 import com.example.data.model.NegotiationResult
@@ -30,6 +32,7 @@ import com.example.data.model.NegotiationSession
 import com.example.data.model.NegotiationStage
 import com.example.data.model.PlayerContractTerms
 import com.example.data.model.RehabPlan
+import com.example.data.model.SavedMarketFilter
 import com.example.data.model.TacticsConfig
 import com.example.data.model.TouchlineShoutType
 import com.example.data.model.YouthFocus
@@ -57,7 +60,11 @@ enum class AppScreen {
     COMPETITIONS,
     CLUB_HUB,
     MATCH,
-    STANDINGS
+    STANDINGS,
+    GLOBAL_SEARCH,
+    CLUB_PROFILE,
+    COMPETITION_PROFILE,
+    NATIONAL_TEAM_PROFILE
 }
 
 enum class InboxFilter(val label: String) {
@@ -140,6 +147,11 @@ data class MainUiState(
     val activeSlotIndex: Int = 0,
     val pendingTargetSlot: Int? = null,
     val showSaveSlotsOverlay: Boolean = false,
+    // Phase 1 Clickable World & Global Search
+    val selectedClubProfileId: String = "",
+    val selectedCompetitionId: String = "comp:league",
+    val selectedNationName: String = "",
+    val navBackStack: List<AppScreen> = emptyList(),
 )
 
 class GameViewModel(application: Application) : AndroidViewModel(application) {
@@ -170,7 +182,10 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 val withEconomy = EconomyEngine.ensureEconomyInitialized(withClubMgmt, applyStartingBudget = false)
                 val withLiving = LivingWorldEngine.ensureInitial(withEconomy)
                 val withDressing = DressingRoomEngine.ensureInitial(withLiving)
-                val migrated = MedicalCentreEngine.ensureInitial(withDressing)
+                val withMedical = MedicalCentreEngine.ensureInitial(withDressing)
+                val withPyramid = com.example.data.engine.LeaguePyramidEngine.ensurePyramid(withMedical)
+                val withPhase3 = com.example.data.engine.CalendarAndDrawsEngine.ensurePhase3State(withPyramid)
+                val migrated = ValuationEngine.recalculateSavePricing(withPhase3)
                 if (migrated.inbox !== loaded.inbox ||
                     migrated.youthSquad !== loaded.youthSquad ||
                     migrated.worldClubs !== loaded.worldClubs ||
@@ -181,7 +196,8 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                     migrated.clubReputation != loaded.clubReputation ||
                     migrated.livingWorld !== loaded.livingWorld ||
                     migrated.dressingRoom !== loaded.dressingRoom ||
-                    migrated.medicalCentre !== loaded.medicalCentre
+                    migrated.medicalCentre !== loaded.medicalCentre ||
+                    migrated.pricingVersion != loaded.pricingVersion
                 ) {
                     saveAsync(migrated, activeIdx)
                 }
@@ -319,23 +335,26 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     return@launch
                 }
-                val readyState = MedicalCentreEngine.ensureInitial(
-                    DressingRoomEngine.ensureInitial(
-                        LivingWorldEngine.ensureInitial(
-                            EconomyEngine.ensureEconomyInitialized(
-                                ClubManagementEngine.ensureInitial(
-                                    CompetitionsEngine.ensureInitial(
-                                        GameEngine.ensureSampleOfferIfWindowOpen(
-                                            WorldTransferCatalog.ensureWorldClubs(
-                                                GameEngine.ensureInitialAcademy(GameEngine.ensureInitialInbox(builtState))
+                val readyState = ValuationEngine.recalculateSavePricing(
+                    MedicalCentreEngine.ensureInitial(
+                        DressingRoomEngine.ensureInitial(
+                            LivingWorldEngine.ensureInitial(
+                                EconomyEngine.ensureEconomyInitialized(
+                                    ClubManagementEngine.ensureInitial(
+                                        CompetitionsEngine.ensureInitial(
+                                            GameEngine.ensureSampleOfferIfWindowOpen(
+                                                WorldTransferCatalog.ensureWorldClubs(
+                                                    GameEngine.ensureInitialAcademy(GameEngine.ensureInitialInbox(builtState))
+                                                )
                                             )
                                         )
-                                    )
-                                ),
-                                applyStartingBudget = true,
+                                    ),
+                                    applyStartingBudget = true,
+                                )
                             )
                         )
-                    )
+                    ),
+                    force = true,
                 )
                 saveAsync(readyState, targetSlot)
                 _uiState.update {
@@ -452,8 +471,30 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             }
             return true
         }
+        if (state.currentScreen == AppScreen.GLOBAL_SEARCH ||
+            state.currentScreen == AppScreen.CLUB_PROFILE ||
+            state.currentScreen == AppScreen.COMPETITION_PROFILE ||
+            state.currentScreen == AppScreen.NATIONAL_TEAM_PROFILE
+        ) {
+            val prev = state.navBackStack.lastOrNull() ?: AppScreen.HOME
+            _uiState.update {
+                it.copy(
+                    currentScreen = prev,
+                    navBackStack = it.navBackStack.dropLast(1),
+                )
+            }
+            return true
+        }
         if (state.currentScreen == AppScreen.PLAYER_PROFILE) {
-            _uiState.update { it.copy(currentScreen = AppScreen.PLAYERS, comparePlayerIndex = -1, playerNote = "") }
+            val prev = state.navBackStack.lastOrNull() ?: AppScreen.PLAYERS
+            _uiState.update {
+                it.copy(
+                    currentScreen = prev,
+                    navBackStack = it.navBackStack.dropLast(1),
+                    comparePlayerIndex = -1,
+                    playerNote = "",
+                )
+            }
             return true
         }
         if (state.currentScreen == AppScreen.CLUB_SELECT && state.game != null) {
@@ -571,6 +612,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         val safe = playerIndex.coerceIn(0, (game.myTeam.players.size - 1).coerceAtLeast(0))
         _uiState.update {
             it.copy(
+                navBackStack = if (it.currentScreen != AppScreen.PLAYER_PROFILE) (it.navBackStack + it.currentScreen).takeLast(12) else it.navBackStack,
                 selectedPlayerIndex = safe,
                 currentScreen = AppScreen.PLAYER_PROFILE,
                 comparePlayerIndex = -1,
@@ -903,11 +945,12 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                     break
                 }
                 val isHighlight = session.activeHighlight != null
-                val delayMs = when (session.speedMultiplier) {
+                val baseDelay = when (session.speedMultiplier) {
                     4 -> if (isHighlight) 240L else 135L
                     2 -> if (isHighlight) 430L else 285L
                     else -> if (isHighlight) 720L else 560L
                 }
+                val delayMs = (baseDelay * session.highlightMode.delayMult).toLong().coerceAtLeast(95L)
                 delay(delayMs)
 
                 val currentState = _uiState.value
@@ -1058,6 +1101,100 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         val game = state.game ?: return
         val session = state.liveMatch ?: return
         val (updatedGame, updatedSession) = GameEngine.answerPressQuestion(game, session, questionId, answerId)
+        saveAsync(updatedGame)
+        _uiState.update { it.copy(game = updatedGame, liveMatch = updatedSession) }
+    }
+
+    fun setHighlightMode(mode: com.example.data.model.HighlightMode) {
+        val session = _uiState.value.liveMatch ?: return
+        _uiState.update { it.copy(liveMatch = session.copy(highlightMode = mode)) }
+    }
+
+    fun replayLastHighlight() {
+        val session = _uiState.value.liveMatch ?: return
+        val replay = session.lastReplayHighlight ?: return
+        if (session.phase != MatchPhase.FIRST_HALF && session.phase != MatchPhase.SECOND_HALF) return
+        val updated = session.copy(
+            activeHighlight = replay.copy(currentFrameIndex = 0, committed = true),
+            isReplaying = true,
+            isPaused = false,
+            forcedPauseReason = null,
+        )
+        _uiState.update { it.copy(liveMatch = updated) }
+        runHalfLoop()
+    }
+
+    fun changeLiveTempo(tempoIndex: Int) {
+        val session = _uiState.value.liveMatch ?: return
+        val safe = tempoIndex.coerceIn(0, 3)
+        if (safe == session.liveTempoIndex) return
+        val event = com.example.data.model.MatchEvent(
+            minute = maxOf(1, session.currentMinute),
+            stoppageMinute = session.stoppageElapsed,
+            sideIndex = session.mySideIndex,
+            playerName = "المدرب",
+            kind = com.example.data.model.MatchEventKind.TACTIC,
+            commentary = "⚡ تغيير الإيقاع: ${com.example.data.engine.MatchAtmosphereEngine.TEMPO_LABELS[safe]}",
+        )
+        _uiState.update { it.copy(liveMatch = session.copy(liveTempoIndex = safe, feed = listOf(event) + session.feed)) }
+    }
+
+    fun changeLiveWidth(widthIndex: Int) {
+        val session = _uiState.value.liveMatch ?: return
+        val safe = widthIndex.coerceIn(0, 2)
+        if (safe == session.liveWidthIndex) return
+        val event = com.example.data.model.MatchEvent(
+            minute = maxOf(1, session.currentMinute),
+            stoppageMinute = session.stoppageElapsed,
+            sideIndex = session.mySideIndex,
+            playerName = "المدرب",
+            kind = com.example.data.model.MatchEventKind.TACTIC,
+            commentary = "↔️ تغيير عرض الملعب: ${com.example.data.engine.MatchAtmosphereEngine.WIDTH_LABELS[safe]}",
+        )
+        _uiState.update { it.copy(liveMatch = session.copy(liveWidthIndex = safe, feed = listOf(event) + session.feed)) }
+    }
+
+    fun toggleLiveTimeWasting() {
+        val session = _uiState.value.liveMatch ?: return
+        val next = !session.liveTimeWasting
+        val event = com.example.data.model.MatchEvent(
+            minute = maxOf(1, session.currentMinute),
+            stoppageMinute = session.stoppageElapsed,
+            sideIndex = session.mySideIndex,
+            playerName = "المدرب",
+            kind = com.example.data.model.MatchEventKind.TACTIC,
+            commentary = if (next) "⏱️ تفعيل إضاعة الوقت التكتيكية للحفاظ على النتيجة" else "⏱️ إلغاء إضاعة الوقت والعودة للعب السريع",
+        )
+        _uiState.update { it.copy(liveMatch = session.copy(liveTimeWasting = next, feed = listOf(event) + session.feed)) }
+    }
+
+    fun applyPreMatchTeamTalk(talkIndex: Int) {
+        val session = _uiState.value.liveMatch ?: return
+        if (session.phase != MatchPhase.PREVIEW) return
+        val updated = com.example.data.engine.MatchAtmosphereEngine.applyPreMatchTeamTalk(session, talkIndex)
+        _uiState.update { it.copy(liveMatch = updated) }
+    }
+
+    fun answerPreMatchPressQuestion(questionId: String, answerId: String) {
+        val state = _uiState.value
+        val game = state.game ?: return
+        val session = state.liveMatch ?: return
+        val qIdx = session.preMatchPressQuestions.indexOfFirst { it.id == questionId }
+        if (qIdx < 0) return
+        val q = session.preMatchPressQuestions[qIdx]
+        if (q.chosenAnswerId.isNotEmpty()) return
+        val ans = q.answers.firstOrNull { it.id == answerId } ?: return
+        val updatedQs = session.preMatchPressQuestions.toMutableList().also {
+            it[qIdx] = q.copy(chosenAnswerId = answerId)
+        }
+        val updatedGame = game.copy(
+            morale = (game.morale + ans.moraleDelta).coerceIn(10, 100),
+            trust = (game.trust + ans.trustDelta).coerceIn(10, 100),
+        )
+        val updatedSession = session.copy(
+            preMatchPressQuestions = updatedQs,
+            myTeamMoraleLive = (session.myTeamMoraleLive + ans.moraleDelta).coerceIn(15, 100),
+        )
         saveAsync(updatedGame)
         _uiState.update { it.copy(game = updatedGame, liveMatch = updatedSession) }
     }
@@ -1349,11 +1486,83 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(game = updated, toastMessage = msg) }
     }
 
+    fun counterIncomingOfferCustom(offerId: String, customFeeMillions: Double) {
+        val game = _uiState.value.game ?: return
+        val (updated, msg) = GameEngine.counterIncomingOffer(game, offerId, customFeeMillions = customFeeMillions)
+        saveAsync(updated)
+        _uiState.update { it.copy(game = updated, toastMessage = msg) }
+    }
+
     fun rejectIncomingOffer(offerId: String) {
         val game = _uiState.value.game ?: return
         val (updated, msg) = GameEngine.rejectIncomingOffer(game, offerId)
         saveAsync(updated)
         _uiState.update { it.copy(game = updated, toastMessage = msg.ifBlank { null }) }
+    }
+
+    // ---- Player Transfer Listing, Loan Out & Saved Market Filters ----
+
+    fun listPlayerForTransfer(playerId: String, askingPriceMillions: Double) {
+        val game = _uiState.value.game ?: return
+        val (updated, msg) = GameEngine.listPlayerForTransfer(game, playerId, askingPriceMillions)
+        saveAsync(updated)
+        _uiState.update { it.copy(game = updated, playerNote = msg, toastMessage = msg) }
+    }
+
+    fun removePlayerFromTransferList(playerId: String) {
+        val game = _uiState.value.game ?: return
+        val (updated, msg) = GameEngine.removePlayerFromTransferList(game, playerId)
+        saveAsync(updated)
+        _uiState.update { it.copy(game = updated, playerNote = msg, toastMessage = msg) }
+    }
+
+    fun listPlayerForLoan(
+        playerId: String,
+        durationMatches: Int,
+        wageSplitPct: Int,
+        buyOption: LoanBuyOption,
+        buyFeeMillions: Double,
+        minPlayingTimePct: Int,
+    ) {
+        val game = _uiState.value.game ?: return
+        val (updated, msg) = GameEngine.listPlayerForLoan(
+            game, playerId, durationMatches, wageSplitPct, buyOption, buyFeeMillions, minPlayingTimePct
+        )
+        saveAsync(updated)
+        _uiState.update { it.copy(game = updated, playerNote = msg, toastMessage = msg) }
+    }
+
+    fun cancelPlayerLoanListing(playerId: String) {
+        val game = _uiState.value.game ?: return
+        val (updated, msg) = GameEngine.cancelPlayerLoanListing(game, playerId)
+        saveAsync(updated)
+        _uiState.update { it.copy(game = updated, playerNote = msg, toastMessage = msg) }
+    }
+
+    fun saveCurrentMarketFilter(name: String) {
+        val game = _uiState.value.game ?: return
+        val clean = name.trim().ifBlank { "فلتر ${game.savedMarketFilters.size + 1}" }
+        val sf = SavedMarketFilter(
+            id = java.util.UUID.randomUUID().toString(),
+            name = clean,
+            filters = _uiState.value.marketFilters,
+        )
+        val updated = game.copy(savedMarketFilters = (listOf(sf) + game.savedMarketFilters).take(12))
+        saveAsync(updated)
+        _uiState.update { it.copy(game = updated, toastMessage = "تم حفظ الفلتر: $clean") }
+    }
+
+    fun applySavedMarketFilter(filterId: String) {
+        val game = _uiState.value.game ?: return
+        val found = game.savedMarketFilters.firstOrNull { it.id == filterId } ?: return
+        _uiState.update { it.copy(marketFilters = found.filters, toastMessage = "تم تطبيق فلتر: ${found.name}") }
+    }
+
+    fun deleteSavedMarketFilter(filterId: String) {
+        val game = _uiState.value.game ?: return
+        val updated = game.copy(savedMarketFilters = game.savedMarketFilters.filterNot { it.id == filterId })
+        saveAsync(updated)
+        _uiState.update { it.copy(game = updated, toastMessage = "تم حذف الفلتر المحفوظ") }
     }
 
     // ---- Phase 5 FM: Competitions & Multi-Tier Actions ----
@@ -1393,6 +1602,67 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     fun playPromotionPlayoff() {
         val game = _uiState.value.game ?: return
         val (updated, msg) = CompetitionsEngine.playPromotionPlayoff(game)
+        saveAsync(updated)
+        _uiState.update { it.copy(game = updated, toastMessage = msg) }
+    }
+
+    // ---- Phase 3: League Cup, Continental Super Cup, Draws, Registration & Calendar ----
+
+    fun playLeagueCupRound() {
+        val game = _uiState.value.game ?: return
+        val (updated, msg) = com.example.data.engine.CalendarAndDrawsEngine.playLeagueCupRound(game)
+        saveAsync(updated)
+        _uiState.update { it.copy(game = updated, toastMessage = msg) }
+    }
+
+    fun playContinentalSuperCup() {
+        val game = _uiState.value.game ?: return
+        val (updated, msg) = com.example.data.engine.CalendarAndDrawsEngine.playContinentalSuperCup(game)
+        saveAsync(updated)
+        _uiState.update { it.copy(game = updated, toastMessage = msg) }
+    }
+
+    fun openAnimatedDraw(competitionKey: String) {
+        val game = _uiState.value.game ?: return
+        val ensured = com.example.data.engine.CalendarAndDrawsEngine.ensurePhase3State(game)
+        val comps = ensured.competitions ?: return
+        val draw = com.example.data.engine.CalendarAndDrawsEngine.buildSeededDraw(ensured, competitionKey)
+        val updated = ensured.copy(competitions = comps.copy(drawState = draw))
+        _uiState.update { it.copy(game = updated) }
+    }
+
+    fun revealNextDrawPair(revealAll: Boolean = false) {
+        val game = _uiState.value.game ?: return
+        val comps = game.competitions ?: return
+        val draw = comps.drawState ?: return
+        val nextDraw = com.example.data.engine.CalendarAndDrawsEngine.revealNextDrawPair(draw, revealAll)
+        val updated = game.copy(competitions = comps.copy(drawState = nextDraw))
+        _uiState.update { it.copy(game = updated) }
+    }
+
+    fun closeAnimatedDraw() {
+        val game = _uiState.value.game ?: return
+        val comps = game.competitions ?: return
+        _uiState.update { it.copy(game = game.copy(competitions = comps.copy(drawState = null))) }
+    }
+
+    fun toggleCompRegistration(competitionKey: String, playerId: String) {
+        val game = _uiState.value.game ?: return
+        val (updated, msg) = com.example.data.engine.CalendarAndDrawsEngine.togglePlayerRegistration(game, competitionKey, playerId)
+        saveAsync(updated)
+        _uiState.update { it.copy(game = updated, toastMessage = msg) }
+    }
+
+    fun postponeCalendarEvent(eventId: String) {
+        val game = _uiState.value.game ?: return
+        val (updated, msg) = com.example.data.engine.CalendarAndDrawsEngine.postponeCalendarEvent(game, eventId)
+        saveAsync(updated)
+        _uiState.update { it.copy(game = updated, toastMessage = msg) }
+    }
+
+    fun scheduleFriendlyMatch() {
+        val game = _uiState.value.game ?: return
+        val (updated, msg) = com.example.data.engine.CalendarAndDrawsEngine.scheduleFriendlyMatch(game)
         saveAsync(updated)
         _uiState.update { it.copy(game = updated, toastMessage = msg) }
     }
@@ -1449,10 +1719,23 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 return@launch
             }
             saveRepo.setActiveSlotIndex(slotIndex)
-            val migrated = ClubManagementEngine.ensureInitial(
-                CompetitionsEngine.ensureInitial(
-                    GameEngine.ensureSampleOfferIfWindowOpen(
-                        GameEngine.ensureInitialAcademy(GameEngine.ensureInitialInbox(loaded))
+            val migrated = ValuationEngine.recalculateSavePricing(
+                MedicalCentreEngine.ensureInitial(
+                    DressingRoomEngine.ensureInitial(
+                        LivingWorldEngine.ensureInitial(
+                            EconomyEngine.ensureEconomyInitialized(
+                                ClubManagementEngine.ensureInitial(
+                                    CompetitionsEngine.ensureInitial(
+                                        GameEngine.ensureSampleOfferIfWindowOpen(
+                                            WorldTransferCatalog.ensureWorldClubs(
+                                                GameEngine.ensureInitialAcademy(GameEngine.ensureInitialInbox(loaded))
+                                            )
+                                        )
+                                    )
+                                ),
+                                applyStartingBudget = false,
+                            )
+                        )
                     )
                 )
             )
@@ -1573,6 +1856,110 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 currentScreen = AppScreen.HOME,
                 selectedClubIndex = updated.myClubIndex,
                 toastMessage = "مبروك! أصبحت مدرب نادي ${updated.myTeam.club}",
+            )
+        }
+    }
+
+    // ---- Phase 1: Global Search & Clickable Profiles ----
+
+    fun openGlobalSearch() {
+        _uiState.update {
+            if (it.currentScreen == AppScreen.GLOBAL_SEARCH) it
+            else it.copy(
+                navBackStack = (it.navBackStack + it.currentScreen).takeLast(12),
+                currentScreen = AppScreen.GLOBAL_SEARCH,
+            )
+        }
+    }
+
+    fun openClubProfile(clubId: String) {
+        if (clubId.isBlank()) return
+        _uiState.update {
+            it.copy(
+                navBackStack = (it.navBackStack + it.currentScreen).takeLast(12),
+                selectedClubProfileId = clubId,
+                currentScreen = AppScreen.CLUB_PROFILE,
+            )
+        }
+    }
+
+    fun openCompetitionProfile(competitionId: String) {
+        if (competitionId.isBlank()) return
+        _uiState.update {
+            it.copy(
+                navBackStack = (it.navBackStack + it.currentScreen).takeLast(12),
+                selectedCompetitionId = competitionId,
+                currentScreen = AppScreen.COMPETITION_PROFILE,
+            )
+        }
+    }
+
+    fun openNationalTeamProfile(nationName: String) {
+        if (nationName.isBlank()) return
+        _uiState.update {
+            it.copy(
+                navBackStack = (it.navBackStack + it.currentScreen).takeLast(12),
+                selectedNationName = nationName,
+                currentScreen = AppScreen.NATIONAL_TEAM_PROFILE,
+            )
+        }
+    }
+
+    fun openTransfersForClub(clubName: String) {
+        _uiState.update {
+            it.copy(
+                currentScreen = AppScreen.TRANSFERS,
+                transfersSubTab = 0,
+                marketSearch = clubName,
+                marketFilters = it.marketFilters.copy(clubFilter = clubName),
+            )
+        }
+    }
+
+    fun trainPlayerIndividually(playerIndex: Int) {
+        val game = _uiState.value.game ?: return
+        val player = game.myTeam.players.getOrNull(playerIndex) ?: return
+        if (player.fitness < 45) {
+            _uiState.update { it.copy(playerNote = "${player.name} مرهق جداً — أرحه قبل التدريب الفردي.") }
+            return
+        }
+        val boostedPot = maxOf(player.potential, player.rating)
+        val newRating = if (player.rating < boostedPot) (player.rating + 1).coerceAtMost(99) else player.rating
+        val updated = updatePlayerAt(playerIndex) { p ->
+            p.copy(
+                rating = newRating,
+                fitness = (p.fitness - 6).coerceAtLeast(35),
+                form = (p.form + 0.15f).coerceAtMost(9.2f),
+            )
+        } ?: return
+        val msg = if (newRating > player.rating) "تطوّر ${player.name} بالتدريب الفردي (+1 قوة ← $newRating)!" else "تحسّنت فورمة ${player.name} من التدريب الفردي."
+        saveAsync(updated)
+        _uiState.update { it.copy(game = updated, playerNote = msg, toastMessage = msg) }
+    }
+
+    fun releaseMyPlayer(playerIndex: Int) {
+        val game = _uiState.value.game ?: return
+        val team = game.myTeam
+        val player = team.players.getOrNull(playerIndex) ?: return
+        if (team.players.size <= 14) {
+            _uiState.update { it.copy(toastMessage = "لا يمكن الاستغناء عن اللاعب — يجب إبقاء 14 لاعباً على الأقل.") }
+            return
+        }
+        val updatedTeams = game.teams.map { t ->
+            if (t.id == team.id) t.copy(players = t.players.filterNot { it.id == player.id }) else t
+        }
+        val updated = game.copy(
+            teams = updatedTeams,
+            captainName = if (game.captainName == player.name) updatedTeams[game.myClubIndex].players.firstOrNull()?.name.orEmpty() else game.captainName,
+            news = listOf("📤 الاستغناء عن ${player.name} وإنهاء عقده مع ${team.club}.") + game.news.take(15),
+        )
+        saveAsync(updated)
+        _uiState.update {
+            it.copy(
+                game = updated,
+                currentScreen = AppScreen.PLAYERS,
+                selectedPlayerIndex = 0,
+                toastMessage = "تم الاستغناء عن ${player.name}",
             )
         }
     }

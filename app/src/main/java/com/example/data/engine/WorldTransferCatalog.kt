@@ -326,9 +326,15 @@ object WorldTransferCatalog {
                 if (WorldCatalog.plain(s.name) in activePlayerNames) return@mapIndexedNotNull null
                 val rating = if (s.ratingOverride > 0) s.ratingOverride
                 else WorldCatalog.starRating(s.name).takeIf { it > 0 } ?: (seed.reputation - 10).coerceIn(66, 88)
-                val valM = estimateMarketValue(rating, s.age)
-                val wage = estimateAnnualWage(rating, s.age, seed.financialPower)
-                val contractYrs = rng.nextInt(1, 5)
+                val pot = WorldCatalog.generatePotential(rating, s.age, s.name)
+                val tmpPlayer = Player(
+                    id = "tmp", name = s.name, group = s.group, posCode = s.posCode,
+                    rating = rating, age = s.age, potential = pot,
+                    contractYears = rng.nextInt(1, 5), form = 6.8f,
+                )
+                val valM = ValuationEngine.calculatePlayerValueMillions(tmpPlayer, seed.leagueSlug, seed.reputation, 1)
+                val wage = ValuationEngine.calculatePlayerWageMillions(tmpPlayer, seed.leagueSlug, seed.financialPower, seed.reputation, 1)
+                val contractYrs = tmpPlayer.contractYears
                 val happy = rng.nextInt(58, 92)
                 val role = if (idx < 5 || rating >= seed.reputation - 6) SquadRole.STARTER else SquadRole.ROTATION
                 val isListed = happy <= 63 && rng.nextDouble() < 0.38
@@ -410,24 +416,14 @@ object WorldTransferCatalog {
         return state.copy(worldClubs = built)
     }
 
-    fun estimateMarketValue(rating: Int, age: Int): Double {
-        val base = (max(1, rating - 50).toDouble().let { it * it } / 13.5)
-        val ageMult = when {
-            age <= 20 -> 1.55
-            age <= 24 -> 1.38
-            age <= 27 -> 1.18
-            age <= 29 -> 0.96
-            age <= 31 -> 0.68
-            age <= 34 -> 0.42
-            else -> 0.24
-        }
-        return ((base * ageMult) * 10.0).roundToInt() / 10.0
+    fun estimateMarketValue(rating: Int, age: Int, leagueSlug: String = "egy.1", clubRep: Int = 70): Double {
+        val tmp = Player(id = "est", name = "", group = "وسط", posCode = "CM", rating = rating, age = age, potential = rating)
+        return ValuationEngine.calculatePlayerValueMillions(tmp, leagueSlug, clubRep, 1)
     }
 
-    fun estimateAnnualWage(rating: Int, age: Int, financialPower: Int): Float {
-        val valM = estimateMarketValue(rating, age)
-        val raw = (valM * 0.032 * (0.65 + financialPower * 0.14)).toFloat()
-        return ((raw.coerceIn(0.1f, 8.0f)) * 10f).roundToInt() / 10f
+    fun estimateAnnualWage(rating: Int, age: Int, financialPower: Int, leagueSlug: String = "egy.1", clubRep: Int = 70): Float {
+        val tmp = Player(id = "est", name = "", group = "وسط", posCode = "CM", rating = rating, age = age, potential = rating)
+        return ValuationEngine.calculatePlayerWageMillions(tmp, leagueSlug, financialPower, clubRep, 1)
     }
 
     /**

@@ -20,6 +20,7 @@ import com.example.data.model.MarketFilters
 import com.example.data.model.MarketListing
 import com.example.data.model.MarketScope
 import com.example.data.model.MarketSortBy
+import com.example.data.model.MarketStatusFilter
 import com.example.data.model.NegotiationMessage
 import com.example.data.model.NegotiationSession
 import com.example.data.model.NegotiationStage
@@ -65,12 +66,54 @@ object TransferEngine {
         return names.toList()
     }
 
+    fun availableClubFilters(state: GameState): List<String> {
+        val names = linkedSetOf("الكل")
+        state.teams.forEach { names.add(it.club) }
+        state.worldClubs.forEach { names.add(it.name) }
+        return names.toList()
+    }
+
+    fun availableNationalityFilters(state: GameState): List<String> {
+        val names = linkedSetOf("الكل")
+        state.teams.forEach { t -> t.players.forEach { if (it.nationality.isNotBlank()) names.add(it.nationality) } }
+        state.worldClubs.forEach { wc -> wc.players.forEach { if (it.nationality.isNotBlank()) names.add(it.nationality) } }
+        return names.toList()
+    }
+
+    val ALL_POSITIONS = listOf("الكل", "GK", "CB", "RB", "LB", "DM", "CM", "AM", "RM", "LM", "RW", "LW", "ST", "CF")
+
     fun baseKnowledgeForPlayer(state: GameState, playerId: String, isSameLeague: Boolean): Int {
         val explicit = state.scoutKnowledge[playerId]
         if (explicit != null) return explicit.coerceIn(0, 100)
         if (playerId in state.scoutedPlayerIds || state.scoutLevel >= 5) return 100
         return if (isSameLeague) (30 + state.scoutLevel * 9).coerceAtMost(75)
         else (8 + state.scoutLevel * 7).coerceAtMost(45)
+    }
+
+    fun playerRealisticAskingPriceDouble(
+        player: Player,
+        sellerRep: Int,
+        sellerFinancialPower: Int,
+        isRival: Boolean,
+        isTransferListed: Boolean,
+        isUnhappy: Boolean,
+        sellerSquadSize: Int,
+        leagueSlug: String = "egy.1",
+        isDeadlineDay: Boolean = false,
+    ): Double {
+        val fairVal = if (player.marketValueMillions > 0.0) player.marketValueMillions
+        else ValuationEngine.calculatePlayerValueMillions(player, leagueSlug, sellerRep, 1)
+        return ValuationEngine.calculateAskingPriceMillions(
+            player = player,
+            marketValueMillions = fairVal,
+            sellerRep = sellerRep,
+            sellerFinancialPower = sellerFinancialPower,
+            isRival = isRival,
+            isTransferListed = isTransferListed,
+            isUnhappy = isUnhappy,
+            sellerSquadSize = sellerSquadSize,
+            isDeadlineDay = isDeadlineDay,
+        )
     }
 
     fun playerRealisticAskingPrice(
@@ -82,34 +125,13 @@ object TransferEngine {
         isUnhappy: Boolean,
         sellerSquadSize: Int,
     ): Int {
-        val base = max(1, GameEngine.playerPrice(player))
-        var mult = 1.0
-        // Contract length
-        mult *= when {
-            player.contractYears <= 1 -> 0.68
-            player.contractYears == 2 -> 0.94
-            player.contractYears == 3 -> 1.12
-            player.contractYears == 4 -> 1.26
-            else -> 1.38
-        }
-        // Importance by rating relative to club reputation
-        val importanceDiff = player.rating - (sellerRep - 8)
-        if (importanceDiff >= 10) mult *= 1.35
-        else if (importanceDiff >= 5) mult *= 1.18
-        else if (importanceDiff <= -6) mult *= 0.80
-
-        // Club financial strength
-        mult *= 0.85 + sellerFinancialPower * 0.08
-        if (isRival) mult *= 1.32
-        if (isTransferListed) mult *= 0.72
-        if (isUnhappy) mult *= 0.82
-        if (sellerSquadSize <= 14) mult *= 1.25
-        return max(1, (base * mult).roundToInt())
+        val d = playerRealisticAskingPriceDouble(player, sellerRep, sellerFinancialPower, isRival, isTransferListed, isUnhappy, sellerSquadSize)
+        return max(1, d.roundToInt())
     }
 
-    fun expectedWageFor(player: Player, sellerFinancialPower: Int = 3): Float {
+    fun expectedWageFor(player: Player, sellerFinancialPower: Int = 3, leagueSlug: String = "egy.1", sellerRep: Int = 70): Float {
         if (player.annualWage > 0f) return player.annualWage
-        return WorldTransferCatalog.estimateAnnualWage(player.rating, player.age, sellerFinancialPower)
+        return ValuationEngine.calculatePlayerWageMillions(player, leagueSlug, sellerFinancialPower, sellerRep, 1)
     }
 
     private fun isRivalClub(state: GameState, leagueSlug: String, otherRep: Int, clubName: String): Boolean {
@@ -153,20 +175,43 @@ object TransferEngine {
             squadSize: Int,
             isSameLeague: Boolean,
             isWorldCatalog: Boolean,
+            isMyClub: Boolean = false,
         ) {
-            if (filters.scope == MarketScope.LEAGUE && !isSameLeague) return
-            if (filters.scope == MarketScope.ABROAD && isSameLeague) return
-            if (filters.scope == MarketScope.SHORTLIST && p.id !in state.shortlistIds) return
+            when (filters.scope) {
+                MarketScope.ALL -> if (isMyClub && !filters.includeMyClub) return
+                MarketScope.LEAGUE -> if (!isSameLeague || (isMyClub && !filters.includeMyClub)) return
+                MarketScope.ABROAD -> if (isSameLeague || isMyClub) return
+                MarketScope.MY_CLUB -> if (!isMyClub) return
+                MarketScope.SHORTLIST -> if (p.id !in state.shortlistIds) return
+            }
             if (filters.leagueFilter != "الكل" && leagueName != filters.leagueFilter) return
+            if (filters.clubFilter != "الكل" && clubName != filters.clubFilter) return
             if (filters.groupFilter != "الكل" && p.group != filters.groupFilter) return
+            if (filters.positionFilter != "الكل" && !p.posCode.equals(filters.positionFilter, ignoreCase = true)) return
+            if (filters.nationalityFilter != "الكل" && p.nationality != filters.nationalityFilter) return
+            if (filters.preferredFootFilter != "الكل" && p.preferredFoot != filters.preferredFootFilter) return
+            if (p.age !in filters.minAge..filters.maxAge) return
+            if (p.heightCm !in filters.minHeightCm..filters.maxHeightCm) return
+            if (p.contractYears > filters.contractExpiryMaxYears) return
             if (filters.onlyExpiringContract && p.contractYears > 1) return
-            if (filters.onlyListedOrUnhappy && !p.isTransferListed && !p.isUnhappy && p.happiness >= 62) return
+            if (filters.onlyListedOrUnhappy && !p.isTransferListed && !p.isLoanListed && !p.isUnhappy && p.happiness >= 62) return
+            when (filters.statusFilter) {
+                MarketStatusFilter.ALL -> Unit
+                MarketStatusFilter.TRANSFER_LISTED -> if (!p.isTransferListed) return
+                MarketStatusFilter.LOAN_LISTED -> if (!p.isLoanListed) return
+                MarketStatusFilter.UNHAPPY -> if (!p.isUnhappy && p.happiness >= 62) return
+                MarketStatusFilter.EXPIRING -> if (p.contractYears > 1) return
+            }
             when (filters.ageFilter) {
                 MarketAgeFilter.U21 -> if (p.age > 21) return
                 MarketAgeFilter.PRIME -> if (p.age !in 21..26) return
                 MarketAgeFilter.PEAK -> if (p.age !in 27..30) return
                 MarketAgeFilter.VETERAN -> if (p.age <= 30) return
                 MarketAgeFilter.ALL -> Unit
+            }
+            if (filters.attrKey != "الكل" && filters.minAttrValue > 0) {
+                val attrVal = p.attributes[filters.attrKey] ?: p.rating
+                if (attrVal < filters.minAttrValue) return
             }
             if (q.isNotEmpty()) {
                 val matched = p.name.lowercase().contains(q) ||
@@ -177,32 +222,40 @@ object TransferEngine {
                 if (!matched) return
             }
 
-            val knowledge = baseKnowledgeForPlayer(state, p.id, isSameLeague)
+            val knowledge = if (isMyClub) 100 else baseKnowledgeForPlayer(state, p.id, isSameLeague)
             val isFullyScouted = knowledge >= 95
             val spread = ((100 - knowledge) / 14).coerceAtLeast(0)
             val jitterSeed = abs(p.id.hashCode() % 3) - 1
             val rLow = (p.rating - spread + jitterSeed.coerceAtMost(0)).coerceIn(45, 95)
             val rHigh = (p.rating + spread + jitterSeed.coerceAtLeast(0)).coerceIn(rLow, 96)
-            if (p.rating < filters.minRating && knowledge >= 70) return
+            if (p.rating < filters.minRating && (isMyClub || knowledge >= 55)) return
+            val effPot = max(p.potential, p.rating)
+            if (effPot < filters.minPotential && (isMyClub || knowledge >= 55)) return
 
-            val rival = isRivalClub(state, leagueSlug, rep, clubName)
+            val rival = !isMyClub && isRivalClub(state, leagueSlug, rep, clubName)
             val unhappy = p.isUnhappy || p.happiness < 60 || p.satOutCount >= 5
-            val asking = playerRealisticAskingPrice(p, rep, finPower, rival, p.isTransferListed, unhappy, squadSize)
-            if (asking > filters.maxPriceMillions) return
+            val marketVal = if (p.marketValueMillions > 0.0) p.marketValueMillions
+            else ValuationEngine.calculatePlayerValueMillions(p, leagueSlug, rep, 1)
+            val askingDouble = playerRealisticAskingPriceDouble(p, rep, finPower, rival, p.isTransferListed, unhappy, squadSize, leagueSlug, state.isDeadlineDay)
+            val asking = max(1, askingDouble.roundToInt())
+            val maxCap = min(filters.maxPriceMillions.toDouble(), filters.maxValueMillions)
+            if (askingDouble > maxCap || marketVal < filters.minValueMillions) return
 
-            val estWage = expectedWageFor(p, finPower)
-            val potLow = (p.potential - (spread + 1)).coerceAtLeast(rLow)
-            val potHigh = (p.potential + (spread + 2)).coerceAtMost(96)
+            val estWage = expectedWageFor(p, finPower, leagueSlug, rep)
+            if (estWage.toDouble() > filters.maxWageMillions) return
+            val potLow = (effPot - (spread + 1)).coerceAtLeast(rLow)
+            val potHigh = (effPot + (spread + 2)).coerceAtMost(96)
             val ratingDisplay = if (spread == 0) "${p.rating}" else "$rLow–$rHigh"
-            val potentialDisplay = if (isFullyScouted) "${p.potential}" else "$potLow–$potHigh"
-            val wageDisplay = if (knowledge >= 65) "${String.format("%.1f", estWage)}م" else "~${String.format("%.1f", estWage)}م"
+            val potentialDisplay = if (isFullyScouted) "$effPot" else "$potLow–$potHigh"
+            val wageDisplay = if (knowledge >= 65) ValuationEngine.formatWageEuroFloat(estWage) else "~${ValuationEngine.formatWageEuroFloat(estWage)}"
 
             val pros = mutableListOf<String>()
             val cons = mutableListOf<String>()
             if (isFullyScouted || knowledge >= 55) {
-                if (p.potential >= p.rating + 6) pros.add("إمكانية تطور عالية (${potentialDisplay})")
+                if (effPot >= p.rating + 6) pros.add("إمكانية تطور عالية ($potentialDisplay)")
                 if (p.contractYears <= 1) pros.add("عقد ينتهي قريباً (تخفيض بالسعر)")
                 if (p.isTransferListed) pros.add("معروض للبيع رسمياً")
+                if (p.isLoanListed) pros.add("معروض للإعارة رسمياً")
                 if (unhappy) pros.add("غير سعيد مع ناديه الحالي")
                 if (p.trait.isNotBlank() && isFullyScouted) pros.add("شخصية: ${p.trait}")
                 if (rival) cons.add("نادي منافس تقليدي (تعقيد بالتفاوض)")
@@ -220,21 +273,22 @@ object TransferEngine {
                 (if (repGap >= 15) 3 else if (repGap >= 8) 2 else if (repGap >= 3) 1 else 0) -
                 starPenalty
             val interest = when {
+                isMyClub -> "لاعبك"
                 interestScore >= 2 -> "مرتفع"
                 interestScore >= 0 -> "متوسط"
                 interestScore >= -2 -> "منخفض"
                 else -> "صعب جداً"
             }
-            if (interest == "صعب جداً") cons.add("يرى ناديك أقل من طموحه حالياً")
+            if (!isMyClub && interest == "صعب جداً") cons.add("يرى ناديك أقل من طموحه حالياً")
 
             val reportText = if (isFullyScouted) {
-                "تقرير مؤكد 100% • القوة ${p.rating} / الإمكانية ${p.potential} • السعر العادل ~${max(1, (asking * 0.92).roundToInt())}م" +
-                    (if (p.dataSource != DataSourceTag.REAL) " • بيانات العقد/السمات تقديرية" else " • قيمة/مرتب تقديري")
+                "تقرير مؤكد 100% • القوة ${p.rating} / الإمكانية $effPot • القيمة ${ValuationEngine.formatEuro(marketVal)} • المطلوب ${ValuationEngine.formatEuro(askingDouble)}" +
+                    (if (p.dataSource != DataSourceTag.REAL && !isMyClub) " • تقديرية" else "")
             } else {
                 "معرفة الكشافة $knowledge% — النطاق التقديري ($ratingDisplay، إمكانية $potentialDisplay). أرسل كشاف لتقليل عدم اليقين."
             }
 
-            val isDataEstimated = p.dataSource != DataSourceTag.REAL || p.annualWage <= 0f || !isFullyScouted
+            val isDataEstimated = !isMyClub && (p.dataSource != DataSourceTag.REAL || p.annualWage <= 0f || !isFullyScouted)
             out.add(
                 DeepMarketListing(
                     listing = MarketListing(
@@ -268,16 +322,20 @@ object TransferEngine {
                     pros = pros.take(3),
                     cons = cons.take(3),
                     interestLevel = interest,
-                    activeRivalBids = if (p.rating >= 76 && p.age <= 27 && abs(p.id.hashCode()) % 5 == 0) 1 else 0,
+                    activeRivalBids = if (!isMyClub && p.rating >= 76 && p.age <= 27 && abs(p.id.hashCode()) % 5 == 0) 1 else 0,
                     isBeingScouted = p.id in activeScoutIds,
+                    marketValueMillions = marketVal,
+                    askingPriceMillions = askingDouble,
+                    isLoanListed = p.isLoanListed,
+                    isMyClub = isMyClub,
                 )
             )
         }
 
-        // 1) Active league clubs (excluding my team)
+        // 1) Active league clubs (including MY team when enabled so search covers every player in the game!)
         val myLeagueCont = myLeagueTier >= 4
         for (team in state.teams) {
-            if (team.id == myId) continue
+            val isMine = team.id == myId
             val rep = WorldTransferCatalog.clubReputationForLeagueTeam(state, team.id, team.club)
             for (p in team.players) {
                 considerPlayer(
@@ -295,6 +353,7 @@ object TransferEngine {
                     squadSize = team.players.size,
                     isSameLeague = true,
                     isWorldCatalog = false,
+                    isMyClub = isMine,
                 )
             }
         }
@@ -317,16 +376,19 @@ object TransferEngine {
                     squadSize = max(16, wc.players.size + 8),
                     isSameLeague = false,
                     isWorldCatalog = true,
+                    isMyClub = false,
                 )
             }
         }
 
         val sorted = when (filters.sortBy) {
             MarketSortBy.RATING -> out.sortedByDescending { it.listing.player.rating }
-            MarketSortBy.POTENTIAL -> out.sortedByDescending { it.listing.player.potential }
-            MarketSortBy.PRICE -> out.sortedByDescending { it.listing.askingPrice }
+            MarketSortBy.POTENTIAL -> out.sortedByDescending { max(it.listing.player.potential, it.listing.player.rating) }
+            MarketSortBy.PRICE -> out.sortedByDescending { it.askingPriceMillions }
+            MarketSortBy.WAGE -> out.sortedByDescending { it.listing.estimatedWage }
             MarketSortBy.AGE -> out.sortedByDescending { it.listing.player.age }
             MarketSortBy.CONTRACT -> out.sortedByDescending { it.listing.player.contractYears }
+            MarketSortBy.NAME -> out.sortedBy { it.listing.player.name }
         }
         return if (filters.sortAsc) sorted.reversed() else sorted
     }
@@ -1264,6 +1326,75 @@ object TransferEngine {
         ) to news
     }
 
+    fun generateOfferForListedPlayer(
+        state: GameState,
+        playerId: String,
+        forceLoan: Boolean = false,
+        random: Random = Random.Default,
+    ): IncomingOffer? {
+        val target = state.myTeam.players.firstOrNull { it.id == playerId } ?: return null
+        if (target.isLoanedIn) return null
+        val useWorld = state.worldClubs.isNotEmpty() && random.nextDouble() < 0.55
+        val (buyerId, buyerName, buyerLeague) = if (useWorld) {
+            val wc = state.worldClubs.filter { it.reputation >= target.rating - 12 }.randomOrNull(random)
+                ?: state.worldClubs.random(random)
+            Triple(wc.id, wc.name, wc.leagueName)
+        } else {
+            val other = state.teams.filter { it.id != state.myTeam.id }.randomOrNull(random) ?: return null
+            Triple("l:${other.id}", other.club, state.leagueName)
+        }
+        val fairVal = if (target.marketValueMillions > 0.0) target.marketValueMillions
+        else ValuationEngine.calculatePlayerValueMillions(target, state.leagueSlug, myClubReputation(state), 1)
+        val wantAsk = if (target.askingPriceMillions > 0.0) target.askingPriceMillions else fairVal
+        val isLoan = forceLoan || (target.isLoanListed && !target.isTransferListed)
+        return if (isLoan) {
+            val loanFee = (fairVal * (0.06 + random.nextDouble() * 0.08)).coerceAtLeast(0.05)
+            val cleanFee = if (loanFee < 1.0) (loanFee * 100.0).roundToInt() / 100.0 else (loanFee * 10.0).roundToInt() / 10.0
+            val split = target.loanWageSplitPct.coerceIn(30, 100)
+            val buyOpt = target.loanBuyOption
+            val buyFee = if (buyOpt == LoanBuyOption.NONE) 0.0
+            else (target.loanBuyFeeMillions.takeIf { it > 0.0 } ?: (fairVal * 1.05))
+            IncomingOffer(
+                id = UUID.randomUUID().toString(),
+                playerId = target.id,
+                playerName = target.name,
+                posCode = target.posCode,
+                rating = target.rating,
+                buyerClubName = buyerName,
+                offeredFee = max(1, cleanFee.roundToInt()),
+                offeredFeeMillions = cleanFee,
+                expiresRound = state.round + 3,
+                buyerClubId = buyerId,
+                buyerLeagueName = buyerLeague,
+                dealType = DealType.LOAN,
+                loanWageSplitPct = split,
+                loanBuyOption = buyOpt,
+                loanBuyFee = if (buyFee > 0.0) max(1, buyFee.roundToInt()) else 0,
+                durationMatches = target.loanDurationMatches.coerceIn(6, 30),
+                minPlayingTimePct = target.loanMinPlayingTimePct.coerceIn(20, 90),
+            )
+        } else {
+            val offerRaw = (min(wantAsk, fairVal * 1.15) * (0.82 + random.nextDouble() * 0.18)).coerceAtLeast(0.05)
+            val cleanFee = if (offerRaw < 1.0) (offerRaw * 100.0).roundToInt() / 100.0 else (offerRaw * 10.0).roundToInt() / 10.0
+            IncomingOffer(
+                id = UUID.randomUUID().toString(),
+                playerId = target.id,
+                playerName = target.name,
+                posCode = target.posCode,
+                rating = target.rating,
+                buyerClubName = buyerName,
+                offeredFee = max(1, cleanFee.roundToInt()),
+                offeredFeeMillions = cleanFee,
+                expiresRound = state.round + 3,
+                buyerClubId = buyerId,
+                buyerLeagueName = buyerLeague,
+                dealType = DealType.PERMANENT,
+                installments = if (cleanFee >= 6.0 && random.nextBoolean()) max(1, (cleanFee * 0.25).roundToInt()) else 0,
+                sellOnPct = if (target.age <= 24) 10 else 0,
+            )
+        }
+    }
+
     fun generateRichIncomingOffer(
         state: GameState,
         existing: List<IncomingOffer> = state.incomingOffers,
@@ -1271,6 +1402,14 @@ object TransferEngine {
     ): IncomingOffer? {
         if (state.myTeam.players.size <= 15) return null
         val already = existing.map { it.playerId }.toSet()
+        // Strongly prioritize players explicitly listed for transfer or loan by the user!
+        val listedCandidates = state.myTeam.players.filter {
+            it.id !in already && !it.isLoanedIn && (it.isTransferListed || it.isLoanListed)
+        }
+        if (listedCandidates.isNotEmpty()) {
+            val picked = listedCandidates.random(random)
+            return generateOfferForListedPlayer(state, picked.id, forceLoan = picked.isLoanListed && !picked.isTransferListed, random = random)
+        }
         val candidates = state.myTeam.players.filter { it.id !in already && it.name != state.captainName && !it.isLoanedIn }
         if (candidates.isEmpty()) return null
         val target = candidates.random(random)
@@ -1283,7 +1422,9 @@ object TransferEngine {
             val other = state.teams.filter { it.id != state.myTeam.id }.randomOrNull(random) ?: return null
             Triple("l:${other.id}", other.club, state.leagueName)
         }
-        val basePrice = GameEngine.playerPrice(target)
+        val baseDouble = if (target.marketValueMillions > 0.0) target.marketValueMillions
+        else ValuationEngine.calculatePlayerValueMillions(target, state.leagueSlug, myClubReputation(state), 1)
+        val basePrice = max(1, baseDouble.roundToInt())
         val roll = random.nextDouble()
         val dealType = when {
             target.age <= 23 && roll < 0.25 -> DealType.LOAN
@@ -1291,52 +1432,69 @@ object TransferEngine {
             else -> DealType.PERMANENT
         }
         return when (dealType) {
-            DealType.LOAN -> IncomingOffer(
-                id = UUID.randomUUID().toString(),
-                playerId = target.id,
-                playerName = target.name,
-                posCode = target.posCode,
-                rating = target.rating,
-                buyerClubName = buyerName,
-                offeredFee = max(1, (basePrice * 0.1).roundToInt()),
-                expiresRound = state.round + 3,
-                buyerClubId = buyerId,
-                buyerLeagueName = buyerLeague,
-                dealType = DealType.LOAN,
-                loanWageSplitPct = listOf(50, 75, 100).random(random),
-                loanBuyOption = if (random.nextBoolean()) LoanBuyOption.OPTIONAL else LoanBuyOption.NONE,
-                loanBuyFee = (basePrice * 1.1).roundToInt(),
-            )
-            DealType.EXCHANGE_CASH -> IncomingOffer(
-                id = UUID.randomUUID().toString(),
-                playerId = target.id,
-                playerName = target.name,
-                posCode = target.posCode,
-                rating = target.rating,
-                buyerClubName = buyerName,
-                offeredFee = max(1, (basePrice * 0.65).roundToInt()),
-                expiresRound = state.round + 3,
-                buyerClubId = buyerId,
-                buyerLeagueName = buyerLeague,
-                dealType = DealType.EXCHANGE_CASH,
-                exchangePlayerName = RealisticNames.generateNameAndNation(state.leagueSlug, emptySet(), random).first,
-                exchangePlayerRating = (target.rating - random.nextInt(1, 5)).coerceIn(58, 86),
-            )
-            else -> IncomingOffer(
-                id = UUID.randomUUID().toString(),
-                playerId = target.id,
-                playerName = target.name,
-                posCode = target.posCode,
-                rating = target.rating,
-                buyerClubName = buyerName,
-                offeredFee = max(1, (basePrice * (0.88 + random.nextDouble() * 0.30)).roundToInt()),
-                expiresRound = state.round + 3,
-                buyerClubId = buyerId,
-                buyerLeagueName = buyerLeague,
-                dealType = DealType.PERMANENT,
-                installments = if (basePrice >= 8 && random.nextBoolean()) max(1, basePrice / 4) else 0,
-                sellOnPct = if (target.age <= 24) 10 else 0,
-            )
+            DealType.LOAN -> {
+                val loanDouble = (baseDouble * 0.10).coerceAtLeast(0.05)
+                val cleanLoan = if (loanDouble < 1.0) (loanDouble * 100.0).roundToInt() / 100.0 else (loanDouble * 10.0).roundToInt() / 10.0
+                IncomingOffer(
+                    id = UUID.randomUUID().toString(),
+                    playerId = target.id,
+                    playerName = target.name,
+                    posCode = target.posCode,
+                    rating = target.rating,
+                    buyerClubName = buyerName,
+                    offeredFee = max(1, cleanLoan.roundToInt()),
+                    offeredFeeMillions = cleanLoan,
+                    expiresRound = state.round + 3,
+                    buyerClubId = buyerId,
+                    buyerLeagueName = buyerLeague,
+                    dealType = DealType.LOAN,
+                    loanWageSplitPct = listOf(50, 75, 100).random(random),
+                    loanBuyOption = if (random.nextBoolean()) LoanBuyOption.OPTIONAL else LoanBuyOption.NONE,
+                    loanBuyFee = (baseDouble * 1.1).roundToInt(),
+                    durationMatches = 14,
+                    minPlayingTimePct = 50,
+                )
+            }
+            DealType.EXCHANGE_CASH -> {
+                val exDouble = (baseDouble * 0.65).coerceAtLeast(0.05)
+                val cleanEx = if (exDouble < 1.0) (exDouble * 100.0).roundToInt() / 100.0 else (exDouble * 10.0).roundToInt() / 10.0
+                IncomingOffer(
+                    id = UUID.randomUUID().toString(),
+                    playerId = target.id,
+                    playerName = target.name,
+                    posCode = target.posCode,
+                    rating = target.rating,
+                    buyerClubName = buyerName,
+                    offeredFee = max(1, cleanEx.roundToInt()),
+                    offeredFeeMillions = cleanEx,
+                    expiresRound = state.round + 3,
+                    buyerClubId = buyerId,
+                    buyerLeagueName = buyerLeague,
+                    dealType = DealType.EXCHANGE_CASH,
+                    exchangePlayerName = RealisticNames.generateNameAndNation(state.leagueSlug, emptySet(), random).first,
+                    exchangePlayerRating = (target.rating - random.nextInt(1, 5)).coerceIn(58, 86),
+                )
+            }
+            else -> {
+                val permDouble = (baseDouble * (0.88 + random.nextDouble() * 0.28)).coerceAtLeast(0.05)
+                val cleanPerm = if (permDouble < 1.0) (permDouble * 100.0).roundToInt() / 100.0 else (permDouble * 10.0).roundToInt() / 10.0
+                IncomingOffer(
+                    id = UUID.randomUUID().toString(),
+                    playerId = target.id,
+                    playerName = target.name,
+                    posCode = target.posCode,
+                    rating = target.rating,
+                    buyerClubName = buyerName,
+                    offeredFee = max(1, cleanPerm.roundToInt()),
+                    offeredFeeMillions = cleanPerm,
+                    expiresRound = state.round + 3,
+                    buyerClubId = buyerId,
+                    buyerLeagueName = buyerLeague,
+                    dealType = DealType.PERMANENT,
+                    installments = if (basePrice >= 8 && random.nextBoolean()) max(1, basePrice / 4) else 0,
+                    sellOnPct = if (target.age <= 24) 10 else 0,
+                )
+            }
         }
     }
 
