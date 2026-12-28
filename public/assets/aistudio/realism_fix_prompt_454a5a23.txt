@@ -1,0 +1,54 @@
+REALISM UPGRADE - SPEC
+
+RULES
+- Upgrade the existing app. Arabic RTL UI, original design with the depth of a desktop football management game. Do not copy any commercial game's look or names.
+- Keep all features and saved games (migrate old saves).
+- Never invent players or data. Use reliable sources; mark unknowns "unverified"; say so if you cannot access them.
+- One step per turn. After it: what changed, how to test, what is unverified. Wait for "Approved".
+
+STEP 1 - POSITIONS (top priority)
+- Real primary and secondary positions: GK, RB, LB, CB, RWB, LWB, DM, CM, AM, RM, LM, RW, LW, SS, ST.
+- Familiarity per position: natural, accomplished, competent, awkward, unfamiliar.
+- Preferred foot and roles (ball-playing defender, inverted full-back, box-to-box, playmaker, inside forward, target man...).
+- Never assign positions by squad order or randomly.
+- Out-of-position players perform worse; retraining takes months.
+- AI picks balanced line-ups. A wrong-position warning appears on the tactics screen. I can report and correct a position manually.
+
+STEP 2 - COMPLETE SQUADS
+- Compare every club with official 2026/27 lists: add missing players, remove departed ones, handle loans and returns.
+- Include reserve and youth players, shirt numbers, registration and foreign-player limits.
+- One club per player. Report per league: count before/after, source, date checked, unverified.
+
+STEP 3 - COMPETITIONS
+- Champions League: 36 European clubs, 4 pots, league phase of 8 different opponents (4 home, 4 away), top 8 to round of 16, 9th-24th playoff, 25th-36th out. Two-leg knockouts, single final, no away-goals rule, extra time and penalties.
+- Same accurate formats for Europa League, Conference League, CAF, AFC and CONMEBOL competitions, with only clubs from the right continent.
+- Qualification from the previous season. Draw screens with real restrictions.
+- Remove the "play tournament now" button.
+
+STEP 4 - CALENDAR
+- Real season rhythm: pre-season, transfer windows, international breaks, winter breaks, cup rounds, postponements.
+- Usually 6-7 days between league games, 3-4 in congested weeks, never less than 2 full rest days.
+- "Continue" moves day by day and stops at matches, injuries, offers and decisions.
+- Calendar view with every match of my club.
+
+STEP 5 - FITNESS AND FATIGUE
+- Separate condition (short term), accumulated fatigue (long term) and match sharpness.
+- Affected by minutes, age, stamina, natural fitness, intensity, pressing, weather, travel and rest days.
+- Training intensity and rest days per player; sports science staff advise.
+- Tired players lose pace and concentration, especially late in matches.
+- Rotation is necessary; AI managers rotate too.
+
+STEP 6 - INJURIES
+- Types (hamstring, ankle, knee ligament, muscle strain, concussion...) with realistic duration ranges and uncertainty.
+- Risk from fatigue, age, injury history, pitch and training load.
+- Treatment choices, gradual return to training, reduced sharpness, recurrence risk.
+- Medical report before each match; playing a doubtful player is my decision with a clear risk.
+
+STEP 7 - CHEMISTRY AND MORALE
+- Partnerships (centre-backs, midfield, attack) grow with minutes together.
+- Tactical familiarity grows with use and drops after big changes.
+- Language, nationality, leaders, new signings' adaptation and dressing-room groups matter.
+- Morale depends on playing time, results, promises, contract and my talks.
+
+STEP 8 - TEST
+Simulate 3 seasons and report: injuries per club per season, rest days, squad sizes, positions in line-ups, competition teams, save/load. Fix what is unrealistic.

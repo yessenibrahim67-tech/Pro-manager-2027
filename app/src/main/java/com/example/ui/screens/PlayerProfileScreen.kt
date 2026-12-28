@@ -113,6 +113,7 @@ fun PlayerProfileScreen(
     onOpenClubProfile: (String) -> Unit = {},
     onTrainPlayer: (Int) -> Unit = {},
     onReleasePlayer: (Int) -> Unit = {},
+    onCorrectPosition: (String, String, List<String>, String, String) -> Unit = { _, _, _, _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     val team = game.myTeam
@@ -320,6 +321,11 @@ fun PlayerProfileScreen(
                         "الطول" to "${player.heightCm} سم",
                         "الوزن" to "${player.weightKg} كجم",
                     ),
+                )
+
+                com.example.ui.screens.player.PlayerPositionCard(
+                    player = player,
+                    onCorrectPosition = onCorrectPosition,
                 )
 
                 InfoSectionCard(

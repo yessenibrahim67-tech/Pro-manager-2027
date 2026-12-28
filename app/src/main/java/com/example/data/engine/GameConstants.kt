@@ -9,6 +9,7 @@ data class FormationDef(
     val spots: List<PitchSpot>, // Normalized 0..1 inside pitch (GK bottom -> ST top)
     val scoredFactor: Double,
     val concededFactor: Double,
+    val slotPosCodes: List<String> = emptyList(),
 )
 
 data class SliderDef(
@@ -78,9 +79,9 @@ object GameConstants {
 
     val GROUP_POS = mapOf(
         "حارس" to listOf("GK"),
-        "دفاع" to listOf("CB", "CB", "RB", "LB"),
-        "وسط" to listOf("CM", "DM", "AM", "CM", "RM", "LM"),
-        "هجوم" to listOf("ST", "RW", "LW", "ST", "CF", "SS"),
+        "دفاع" to listOf("CB", "RB", "LB", "RWB", "LWB"),
+        "وسط" to listOf("DM", "CM", "AM", "RM", "LM"),
+        "هجوم" to listOf("RW", "LW", "SS", "ST"),
     )
 
     val TRAITS = listOf(
@@ -111,6 +112,7 @@ object GameConstants {
             ),
             scoredFactor = 1.0,
             concededFactor = 1.0,
+            slotPosCodes = listOf("GK", "RB", "CB", "CB", "LB", "CM", "DM", "CM", "RW", "ST", "LW"),
         ),
         FormationDef(
             name = "4-4-2",
@@ -129,6 +131,7 @@ object GameConstants {
             ),
             scoredFactor = 0.95,
             concededFactor = 0.90,
+            slotPosCodes = listOf("GK", "RB", "CB", "CB", "LB", "CM", "CM", "LM", "RM", "ST", "ST"),
         ),
         FormationDef(
             name = "3-5-2",
@@ -147,6 +150,7 @@ object GameConstants {
             ),
             scoredFactor = 1.10,
             concededFactor = 1.08,
+            slotPosCodes = listOf("GK", "CB", "CB", "CB", "LWB", "CM", "DM", "CM", "RWB", "ST", "ST"),
         ),
     )
 
@@ -214,9 +218,9 @@ object GameConstants {
     // Phase 2 FM Upgrade: Tactical Player Roles & Set-Piece Routines
     val ROLE_OPTIONS: Map<String, List<String>> = mapOf(
         "حارس" to listOf("حارس تقليدي", "حارس ليبرو"),
-        "دفاع" to listOf("مدافع صلب", "مدافع بنّاء", "ظهير دفاعي", "ظهير هجومي"),
-        "وسط" to listOf("ارتكاز قاطع", "بوكس تو بوكس", "صانع ألعاب", "جناح مقلوب", "جناح تقليدي"),
-        "هجوم" to listOf("قنّاص", "مهاجم محطة", "مهاجم وهمي", "مهاجم ضاغط"),
+        "دفاع" to listOf("مدافع صلب", "مدافع بنّاء", "مدافع قاطع", "ظهير تقليدي", "ظهير دفاعي", "ظهير هجومي", "ظهير مقلوب", "جناح دفاعي متكامل"),
+        "وسط" to listOf("ارتكاز قاطع", "صانع ألعاب عميق", "محور مزدوج", "بوكس تو بوكس", "صانع ألعاب", "محور متقدم", "صانع ألعاب متقدم", "وسط متقدم ضاغط", "جناح مقلوب", "جناح تقليدي", "وسط عريض"),
+        "هجوم" to listOf("مهاجم داخلي", "جناح تقليدي", "جناح صانع", "مهاجم متأخر", "قنّاص", "مهاجم محطة", "مهاجم متحرك", "مهاجم وهمي", "مهاجم ضاغط"),
     )
 
     // Pair(attackMultiplier, concededMultiplier) per role
@@ -225,15 +229,30 @@ object GameConstants {
         "حارس ليبرو" to (1.015 to 0.99),
         "مدافع صلب" to (0.99 to 0.98),
         "مدافع بنّاء" to (1.015 to 1.00),
+        "مدافع قاطع" to (0.992 to 0.978),
+        "ظهير تقليدي" to (1.00 to 0.995),
         "ظهير دفاعي" to (0.985 to 0.98),
         "ظهير هجومي" to (1.022 to 1.015),
+        "ظهير مقلوب" to (1.012 to 0.988),
+        "جناح دفاعي متكامل" to (1.024 to 1.012),
+        "جناح دفاعي مقلوب" to (1.014 to 0.99),
         "ارتكاز قاطع" to (0.99 to 0.975),
+        "صانع ألعاب عميق" to (1.018 to 0.998),
+        "محور مزدوج" to (1.00 to 0.988),
         "بوكس تو بوكس" to (1.012 to 0.995),
         "صانع ألعاب" to (1.025 to 1.01),
+        "محور متقدم" to (1.018 to 1.006),
+        "صانع ألعاب متقدم" to (1.026 to 1.01),
+        "وسط متقدم ضاغط" to (1.014 to 0.99),
+        "وسط عريض" to (1.01 to 0.998),
         "جناح مقلوب" to (1.024 to 1.008),
         "جناح تقليدي" to (1.015 to 1.00),
+        "جناح صانع" to (1.02 to 1.005),
+        "مهاجم داخلي" to (1.026 to 1.007),
+        "مهاجم متأخر" to (1.022 to 1.002),
         "قنّاص" to (1.025 to 1.005),
         "مهاجم محطة" to (1.015 to 0.995),
+        "مهاجم متحرك" to (1.02 to 0.998),
         "مهاجم وهمي" to (1.02 to 0.995),
         "مهاجم ضاغط" to (1.012 to 0.985),
     )

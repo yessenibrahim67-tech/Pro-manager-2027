@@ -96,13 +96,34 @@ object GameEngine {
 
     fun newGame(clubIndex: Int, random: Random = Random.Default): GameState {
         val safeClubIndex = clubIndex.coerceIn(GameConstants.CLUBS.indices)
+        val template = PositionSystemEngine.BALANCED_SQUAD_TEMPLATE
         val teams = GameConstants.CLUBS.mapIndexed { idx, clubName ->
             val used = mutableSetOf<String>()
-            val players = GameConstants.DEFAULT_POSITIONS.mapIndexed { pIdx, pos ->
-                // Give starting XI slightly higher rating than deep reserves for realism
-                val low = if (pIdx < 11) 66 else if (pIdx < 20) 60 else 55
-                val high = if (pIdx < 11) 83 else if (pIdx < 20) 75 else 68
-                val pl = makePlayer(pos, low, high, shirtNumber = pIdx + 1, random = random, leagueSlug = "egy.1", usedNames = used)
+            val players = template.mapIndexed { pIdx, slot ->
+                val low = when {
+                    slot.isStarterTier -> 66
+                    slot.isRotationTier -> 60
+                    else -> 55
+                }
+                val high = when {
+                    slot.isStarterTier -> 83
+                    slot.isRotationTier -> 75
+                    else -> 68
+                }
+                val group = PositionSystemEngine.groupForPosCode(slot.primaryPos)
+                val pl = makePlayer(
+                    group = group,
+                    low = low,
+                    high = high,
+                    shirtNumber = pIdx + 1,
+                    random = random,
+                    leagueSlug = "egy.1",
+                    usedNames = used,
+                    forcedPosCode = slot.primaryPos,
+                ).copy(
+                    secondaryPosCodes = slot.secondaryPos,
+                    preferredFoot = slot.preferredFoot,
+                )
                 used.add(pl.name)
                 pl
             }
@@ -205,21 +226,33 @@ object GameEngine {
     fun strength(team: Team, state: GameState? = null): Double {
         val starters = team.players.take(11)
         if (starters.isEmpty()) return 60.0
+        val isMyTeam = state != null && team.id == state.myTeam.id
+        val formationIdx = if (isMyTeam) state?.formationIndex ?: 0 else 0
+        val slotCodes = PositionSystemEngine.slotPosCodesForFormation(formationIdx)
+        // AI opponents pick a balanced position-aware XI implicitly when evaluated
+        val effectiveStarters = if (!isMyTeam && team.players.size >= 11) {
+            PositionSystemEngine.bestBalancedLineup(team, formationIdx).take(11)
+        } else {
+            starters
+        }
         var total = 0.0
-        for (p in starters) {
+        effectiveStarters.forEachIndexed { idx, p ->
             val effectiveRating = (p.rating - EconomyEngine.playerAdaptationPenalty(p)).coerceAtLeast(48)
+            val slotPos = slotCodes.getOrElse(idx) { "CM" }
+            val posEval = PositionSystemEngine.evaluatePosition(p, slotPos)
             total += effectiveRating *
+                posEval.multiplier *
                 (0.7 + 0.3 * p.fitness / 100.0) *
                 (if (p.outMatches > 0) 0.5 else 1.0) *
                 (1.0 + (p.form - 6.5) * 0.025)
         }
-        if (state != null && team.id == state.myTeam.id) {
+        if (isMyTeam && state != null) {
             total *= 0.94 + state.morale / 1000.0
-            if (starters.any { it.name == state.captainName && state.captainName.isNotEmpty() }) {
+            if (effectiveStarters.any { it.name == state.captainName && state.captainName.isNotEmpty() }) {
                 total *= 1.01
             }
         }
-        return total / starters.size
+        return total / effectiveStarters.size
     }
 
     fun currentTactic(state: GameState): TacticEffectSummary {
@@ -348,12 +381,14 @@ object GameEngine {
     fun autoFixInjured(state: GameState): GameState {
         val team = state.myTeam
         val players = team.players.toMutableList()
+        val slotCodes = PositionSystemEngine.slotPosCodesForFormation(state.formationIndex)
         var changed = false
         for (i in 0 until min(11, players.size)) {
             if (players[i].outMatches > 0) {
-                val replacement = (11 until players.size).firstOrNull {
-                    players[it].outMatches == 0 && players[it].group == players[i].group
-                } ?: (11 until players.size).firstOrNull { players[it].outMatches == 0 }
+                val targetSlotPos = slotCodes.getOrElse(i) { players[i].posCode }
+                val replacement = (11 until players.size)
+                    .filter { players[it].outMatches == 0 }
+                    .maxByOrNull { PositionSystemEngine.slotFitScore(players[it], targetSlotPos) }
                 if (replacement != null) {
                     val tmp = players[i]
                     players[i] = players[replacement]
@@ -365,6 +400,20 @@ object GameEngine {
         if (!changed) return state
         val updatedTeams = state.teams.map { if (it.id == team.id) it.copy(players = players) else it }
         return state.copy(teams = updatedTeams)
+    }
+
+    fun autoPickBalancedLineup(state: GameState): Pair<GameState, String> {
+        val team = state.myTeam
+        val ordered = PositionSystemEngine.bestBalancedLineup(team, state.formationIndex)
+        val updatedTeams = state.teams.map { if (it.id == team.id) it.copy(players = ordered) else it }
+        val nextState = state.copy(teams = updatedTeams)
+        val warnings = PositionSystemEngine.analyzeLineupWarnings(nextState.myTeam, nextState.formationIndex)
+        val msg = if (warnings.isEmpty()) {
+            "تم اختيار تشكيل متوازن: كل اللاعبين في مراكز مناسبة!"
+        } else {
+            "تم اختيار أفضل تشكيل متوازن متاح (${warnings.size} لاعب خارج مركزه المفضل بسبب قلة الخيارات)."
+        }
+        return nextState to msg
     }
 
     fun savePreset(state: GameState, slot: String): GameState {
@@ -428,8 +477,10 @@ object GameEngine {
             "اهجم واضغط عالي من البداية"
         }
 
-        val liveHome = MatchSimulationEngine.toLivePlayers(home, isMyTeam = mySide == 0, teamMorale = cleanState.morale)
-        val liveAway = MatchSimulationEngine.toLivePlayers(away, isMyTeam = mySide == 1, teamMorale = cleanState.morale)
+        val balancedHome = if (mySide == 0) home else home.copy(players = PositionSystemEngine.bestBalancedLineup(home, 0))
+        val balancedAway = if (mySide == 1) away else away.copy(players = PositionSystemEngine.bestBalancedLineup(away, 0))
+        val liveHome = MatchSimulationEngine.toLivePlayers(balancedHome, isMyTeam = mySide == 0, teamMorale = cleanState.morale)
+        val liveAway = MatchSimulationEngine.toLivePlayers(balancedAway, isMyTeam = mySide == 1, teamMorale = cleanState.morale)
         val atmosphere = MatchAtmosphereEngine.buildAtmosphere(cleanState, home, away, mySide, random)
         val prePress = MatchAtmosphereEngine.buildPreMatchPressQuestions(
             opponentName = rivalTeam.club,

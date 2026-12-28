@@ -1,6 +1,7 @@
 package com.example.data.storage
 
 import android.content.Context
+import com.example.data.engine.PositionSystemEngine
 import com.example.data.engine.SquadDevelopmentEngine
 import com.example.data.engine.WorldCatalog
 import com.example.data.model.IndividualTrainingFocus
@@ -1228,6 +1229,11 @@ class SaveRepository(private val context: Context) {
             p.attributes.forEach { (k, v) -> put(k, v) }
         })
         put("spos", JSONArray(p.secondaryPosCodes))
+        put("pfam", JSONObject().apply {
+            p.positionFamiliarityMap.forEach { (k, v) -> put(k, v) }
+        })
+        put("pver", p.positionVerifiedByUser)
+        put("pnote", p.positionReportNote)
     }
 
     private fun decodePlayer(pj: JSONObject, pIdx: Int): Player {
@@ -1310,8 +1316,19 @@ class SaveRepository(private val context: Context) {
                 }
             },
             secondaryPosCodes = pj.optJSONArray("spos").toStringList(),
+            positionFamiliarityMap = buildMap {
+                pj.optJSONObject("pfam")?.let { obj ->
+                    val keys = obj.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        put(k, obj.optInt(k, 0).coerceIn(0, 100))
+                    }
+                }
+            },
+            positionVerifiedByUser = pj.optBoolean("pver", false),
+            positionReportNote = pj.optString("pnote", ""),
         )
-        return WorldCatalog.ensurePlayerStats(rawPlayer)
+        return PositionSystemEngine.migratePlayerPositions(WorldCatalog.ensurePlayerStats(rawPlayer))
     }
 
     private fun decodeGameState(j: JSONObject): GameState {

@@ -56,6 +56,8 @@ object MatchSimulationEngine {
                 slotIndex = idx,
                 isStarter = onPitch,
                 isOnPitch = onPitch,
+                secondaryPosCodes = p.secondaryPosCodes,
+                positionFamiliarityMap = p.positionFamiliarityMap,
                 subbedInAt = if (onPitch) 0 else -1,
                 subbedOutAt = -1,
                 stamina = p.fitness.toFloat().coerceIn(40f, 100f),
@@ -75,6 +77,7 @@ object MatchSimulationEngine {
         captainName: String,
         teamMorale: Int,
         isMyTeam: Boolean,
+        slotPosCodes: List<String> = emptyList(),
     ): Double {
         val active = players.filter { it.isOnPitch && !it.redCard }
         if (active.isEmpty()) return 50.0
@@ -85,7 +88,23 @@ object MatchSimulationEngine {
             val injuryPenalty = if (p.injured) 0.58 else 1.0
             val talkFactor = (1.0 + p.talkModifier).coerceIn(0.88, 1.12)
             val ratingFactor = 0.94 + ((p.rating - 6.5) * 0.015).coerceIn(-0.04, 0.05)
-            sum += p.baseRating * staminaFactor * injuryPenalty * talkFactor * ratingFactor
+            val posFactor = if (slotPosCodes.isNotEmpty() && p.slotIndex in slotPosCodes.indices) {
+                val targetSlot = slotPosCodes[p.slotIndex]
+                val dummy = com.example.data.model.Player(
+                    id = p.playerId,
+                    name = p.name,
+                    group = p.group,
+                    posCode = p.posCode,
+                    rating = p.baseRating,
+                    age = p.age,
+                    secondaryPosCodes = p.secondaryPosCodes,
+                    positionFamiliarityMap = p.positionFamiliarityMap,
+                )
+                PositionSystemEngine.evaluatePosition(dummy, targetSlot).multiplier
+            } else {
+                1.0
+            }
+            sum += p.baseRating * posFactor * staminaFactor * injuryPenalty * talkFactor * ratingFactor
             if (p.trait == "قائد بالفطرة" && (p.mood == PlayerMood.INSPIRED || p.mood == PlayerMood.FOCUSED)) {
                 leaderAura += 0.012
             }
@@ -127,11 +146,14 @@ object MatchSimulationEngine {
      * on-pitch strength, red cards, mentality, and pressing intensity.
      */
     fun computeLiveHomePossessionChance(session: LiveMatchSession): Double {
+        val mySlots = PositionSystemEngine.slotPosCodesForFormation(session.liveFormationIndex)
         val homeStr = computeEffectiveSideStrength(
-            session.liveHomePlayers, session.homeBaseCaptainName, session.myTeamMoraleLive, session.mySideIndex == 0
+            session.liveHomePlayers, session.homeBaseCaptainName, session.myTeamMoraleLive, session.mySideIndex == 0,
+            slotPosCodes = if (session.mySideIndex == 0) mySlots else emptyList(),
         )
         val awayStr = computeEffectiveSideStrength(
-            session.liveAwayPlayers, session.awayBaseCaptainName, session.myTeamMoraleLive, session.mySideIndex == 1
+            session.liveAwayPlayers, session.awayBaseCaptainName, session.myTeamMoraleLive, session.mySideIndex == 1,
+            slotPosCodes = if (session.mySideIndex == 1) mySlots else emptyList(),
         )
         val mentShift = (session.liveMentalityIndex - 2) * 0.035
         val pressShift = when (session.livePressingIndex) {
@@ -709,11 +731,14 @@ object MatchSimulationEngine {
             .filter { it.isOnPitch && !it.redCard }
         if (atkPlayers.isEmpty() || defPlayers.isEmpty()) return null
 
+        val mySlots = PositionSystemEngine.slotPosCodesForFormation(session.liveFormationIndex)
         val homeStr = computeEffectiveSideStrength(
-            session.liveHomePlayers, session.homeBaseCaptainName, session.myTeamMoraleLive, session.mySideIndex == 0
+            session.liveHomePlayers, session.homeBaseCaptainName, session.myTeamMoraleLive, session.mySideIndex == 0,
+            slotPosCodes = if (session.mySideIndex == 0) mySlots else emptyList(),
         )
         val awayStr = computeEffectiveSideStrength(
-            session.liveAwayPlayers, session.awayBaseCaptainName, session.myTeamMoraleLive, session.mySideIndex == 1
+            session.liveAwayPlayers, session.awayBaseCaptainName, session.myTeamMoraleLive, session.mySideIndex == 1,
+            slotPosCodes = if (session.mySideIndex == 1) mySlots else emptyList(),
         )
         val (myAtt, myDef) = computeLiveTacticFactors(session)
         val atkStr = if (attackingSide == 0) homeStr else awayStr

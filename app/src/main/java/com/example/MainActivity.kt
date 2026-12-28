@@ -339,6 +339,7 @@ fun ProManagerApp(vm: GameViewModel = viewModel()) {
                                     onSetWeeklySession = vm::setWeeklyTrainingSession,
                                     onSetIndividualFocus = vm::setIndividualTrainingFocus,
                                     onStartPositionTraining = vm::startPlayerPositionTraining,
+                                    onAutoPickBalanced = vm::autoPickBalancedLineup,
                                 )
                                 AppScreen.PLAYERS -> PlayersListScreen(
                                     game = activeGame,
@@ -371,6 +372,7 @@ fun ProManagerApp(vm: GameViewModel = viewModel()) {
                                     onOpenClubProfile = vm::openClubProfile,
                                     onTrainPlayer = vm::trainPlayerIndividually,
                                     onReleasePlayer = vm::releaseMyPlayer,
+                                    onCorrectPosition = vm::correctPlayerPosition,
                                 )
                                 AppScreen.YOUTH -> YouthAcademyScreen(
                                     game = activeGame,

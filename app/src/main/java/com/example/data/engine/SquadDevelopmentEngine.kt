@@ -30,7 +30,7 @@ object SquadDevelopmentEngine {
 
     val DUTIES = listOf("دفاع", "دعم", "هجوم")
 
-    val POSITION_CODES = listOf("GK", "RB", "CB", "LB", "CDM", "CM", "CAM", "RW", "LW", "ST")
+    val POSITION_CODES = PositionSystemEngine.CANONICAL_POSITIONS
 
     val ALL_STAFF_ROLES: List<Pair<String, String>> = listOf(
         "مساعد المدرب" to "يرفع انسجام التكتيك وجودة التغييرات والنصائح أثناء المباراة",
@@ -184,25 +184,32 @@ object SquadDevelopmentEngine {
         val dev = ensured.squadDev ?: return ensured to "تعذر بدء تدريب المركز الجديد."
         val player = ensured.myTeam.players.firstOrNull { it.id == playerId }
             ?: return ensured to "اللاعب غير موجود."
-        val cleanPos = targetPosCode.uppercase().trim()
+        val cleanPos = PositionSystemEngine.normalizePosCode(targetPosCode)
+        val primary = PositionSystemEngine.normalizePosCode(player.posCode)
         if (cleanPos !in POSITION_CODES) return ensured to "المركز المختار غير صالح."
-        if (cleanPos == player.posCode) return ensured to "${GameEngine.shortName(player.name)} يجيد مركز $cleanPos بالفعل كمركز أساسي."
-        if (cleanPos in player.secondaryPosCodes) return ensured to "${GameEngine.shortName(player.name)} يجيد مركز $cleanPos كمركز ثانوي."
+        if ((primary == "GK") != (cleanPos == "GK")) {
+            return ensured to "لا يمكن إعادة تدريب حارس مرمى لمركز ميداني أو العكس."
+        }
+        if (cleanPos == primary) return ensured to "${GameEngine.shortName(player.name)} يجيد مركز $cleanPos بالفعل كمركز أساسي."
+        if (cleanPos in player.secondaryPosCodes.map { PositionSystemEngine.normalizePosCode(it) }) {
+            return ensured to "${GameEngine.shortName(player.name)} يجيد مركز $cleanPos كمركز ثانوي."
+        }
 
         val updated = dev.positionTraining.toMutableMap().apply {
             val prev = this[playerId]
-            val initialProgress = if (prev?.targetPosCode == cleanPos) prev.progress else 8
+            val curEval = PositionSystemEngine.evaluatePosition(player, cleanPos)
+            val initialProgress = if (prev?.targetPosCode == cleanPos) prev.progress else curEval.score.coerceIn(5, 45)
             put(playerId, PlayerPositionTraining(playerId = playerId, targetPosCode = cleanPos, progress = initialProgress))
         }
-        val note = "بدأ ${GameEngine.shortName(player.name)} التدرب على مركز جديد ($cleanPos)."
+        val note = "بدأ ${GameEngine.shortName(player.name)} برنامج تأهيل طويل الأمد لمركز ${PositionSystemEngine.arabicLabelForPos(cleanPos)} ($cleanPos) — يستغرق عدة أشهر."
         return ensured.copy(
             squadDev = dev.copy(positionTraining = updated, lastTrainingNote = note)
         ) to note
     }
 
-    fun defaultDutyForSlot(posCode: String): String = when (posCode.uppercase()) {
-        "GK", "CB", "CDM" -> "دفاع"
-        "ST", "CF", "RW", "LW" -> "هجوم"
+    fun defaultDutyForSlot(posCode: String): String = when (PositionSystemEngine.normalizePosCode(posCode)) {
+        "GK", "CB", "DM" -> "دفاع"
+        "ST", "SS", "RW", "LW" -> "هجوم"
         else -> "دعم"
     }
 
@@ -264,18 +271,28 @@ object SquadDevelopmentEngine {
             val nextFit = (p.fitness + fitnessOffset + staminaSave).coerceIn(48, 100)
 
             var nextSecondary = p.secondaryPosCodes
+            var nextFamMap = p.positionFamiliarityMap
             val posJob = nextPosMap[p.id]
             if (posJob != null) {
-                val gain = (11f * coachMult * ageBonus).roundToInt().coerceIn(7, 24)
+                val targetNorm = PositionSystemEngine.normalizePosCode(posJob.targetPosCode)
+                val gain = PositionSystemEngine.weeklyRetrainProgressGain(p, targetNorm, coachMult)
                 val newProg = (posJob.progress + gain).coerceAtMost(100)
+                val updatedMap = nextFamMap.toMutableMap()
+                // Familiarity climbs realistically through awkward (30+) -> competent (55+) -> accomplished (75+) -> natural-like (88+)
+                val mappedFamiliarity = (20 + (newProg * 0.68f)).roundToInt().coerceIn(20, 88)
+                updatedMap[targetNorm] = maxOf(updatedMap[targetNorm] ?: 0, mappedFamiliarity)
+                nextFamMap = updatedMap
+
                 if (newProg >= 100) {
-                    if (posJob.targetPosCode !in nextSecondary) {
-                        nextSecondary = nextSecondary + posJob.targetPosCode
+                    if (targetNorm !in nextSecondary.map { PositionSystemEngine.normalizePosCode(it) }) {
+                        nextSecondary = nextSecondary + targetNorm
                     }
+                    updatedMap[targetNorm] = maxOf(updatedMap[targetNorm] ?: 0, 85)
+                    nextFamMap = updatedMap
                     nextPosMap.remove(p.id)
-                    unlockedMsgs.add("🎯 أتقن ${GameEngine.shortName(p.name)} اللعب في مركز (${posJob.targetPosCode}) كمركز ثانوي!")
+                    unlockedMsgs.add("🎯 بعد أشهر من التدريب، أتقن ${GameEngine.shortName(p.name)} مركز ${PositionSystemEngine.arabicLabelForPos(targetNorm)} ($targetNorm)!")
                 } else {
-                    nextPosMap[p.id] = posJob.copy(progress = newProg)
+                    nextPosMap[p.id] = posJob.copy(targetPosCode = targetNorm, progress = newProg)
                 }
             }
 
@@ -285,6 +302,7 @@ object SquadDevelopmentEngine {
                 fitness = nextFit,
                 attributes = nextAttrs,
                 secondaryPosCodes = nextSecondary,
+                positionFamiliarityMap = nextFamMap,
             )
         }
 

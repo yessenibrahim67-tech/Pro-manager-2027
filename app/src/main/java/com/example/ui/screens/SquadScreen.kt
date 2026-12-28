@@ -65,6 +65,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.zIndex
 import com.example.data.engine.GameConstants
 import com.example.data.engine.GameEngine
+import com.example.data.engine.PositionFamiliarity
+import com.example.data.engine.PositionSystemEngine
 import com.example.data.engine.SquadDevelopmentEngine
 import com.example.data.model.GameState
 import com.example.data.model.IndividualTrainingFocus
@@ -92,6 +94,7 @@ import com.example.ui.theme.TurfDark
 import com.example.ui.theme.TurfLight
 import com.example.ui.theme.TurfLine
 import com.example.ui.theme.VoidNavy
+import com.example.ui.theme.WarnAmber
 import kotlin.math.roundToInt
 
 @Composable
@@ -111,11 +114,18 @@ fun SquadScreen(
     onSetWeeklySession: (Int, TrainingSessionType) -> Unit = { _, _ -> },
     onSetIndividualFocus: (String, IndividualTrainingFocus) -> Unit = { _, _ -> },
     onStartPositionTraining: (String, String) -> Unit = { _, _ -> },
+    onAutoPickBalanced: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val mine = game.myTeam
     val players = mine.players
     val formation = GameConstants.FORMATIONS[game.formationIndex.coerceIn(GameConstants.FORMATIONS.indices)]
+    val slotPosCodes = remember(game.formationIndex) {
+        PositionSystemEngine.slotPosCodesForFormation(game.formationIndex)
+    }
+    val lineupWarnings = remember(mine.players, game.formationIndex) {
+        PositionSystemEngine.analyzeLineupWarnings(mine, game.formationIndex)
+    }
     val tacticEffect = GameEngine.currentTactic(game)
     val myStrength = GameEngine.strength(mine, game).roundToInt()
     val familiarity = (game.squadDev?.tacticalFamiliarity ?: 68f).roundToInt()
@@ -181,6 +191,58 @@ fun SquadScreen(
                     } else {
                         StatPill(text = "انسجام $familiarity%", accentColor = BroadcastCyan)
                         StatPill(text = "قوة $myStrength", accentColor = PitchEmerald)
+                    }
+                    OutlinedButton(
+                        onClick = onAutoPickBalanced,
+                        border = BorderStroke(1.dp, BroadcastCyan.copy(alpha = 0.7f)),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = BroadcastCyan.copy(alpha = 0.12f),
+                            contentColor = BroadcastCyan,
+                        ),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("auto_pick_balanced_btn"),
+                    ) {
+                        Text(
+                            text = "متوازن",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+
+            if (lineupWarnings.isNotEmpty()) {
+                val preview = lineupWarnings.take(2).joinToString(" • ") { w ->
+                    "${GameEngine.shortName(w.playerName)} (${w.actualPosCode} في ${w.slotPosCode} -${w.penaltyPct}%)"
+                }
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = AlertCrimson.copy(alpha = 0.16f),
+                    border = BorderStroke(1.dp, AlertCrimson.copy(alpha = 0.65f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("wrong_position_warning_banner"),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "⚠️ تحذير مراكز (${lineupWarnings.size}): $preview",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFFFFD0D6),
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
                     }
                 }
             }
@@ -298,8 +360,13 @@ fun SquadScreen(
                         else -> ""
                     }
 
+                    val targetSlotPos = slotPosCodes.getOrElse(idx) { "CM" }
+                    val posEval = PositionSystemEngine.evaluatePosition(player, targetSlotPos)
+
                     PitchPlayerToken(
                         player = player,
+                        slotPosCode = targetSlotPos,
+                        posEval = posEval,
                         isSelected = isSelected,
                         isCaptain = isCaptain,
                         dutyBadge = dutyShort,
@@ -424,8 +491,42 @@ fun SquadScreen(
                 if (pickedPlayerIndex in players.indices) {
                     val picked = players[pickedPlayerIndex]
                     if (pickedPlayerIndex < 11) {
-                        val roleChoices = GameConstants.ROLE_OPTIONS[picked.group].orEmpty()
-                        val currentRole = game.tactics.slotRoles[pickedPlayerIndex] ?: roleChoices.firstOrNull().orEmpty()
+                        val slotPos = slotPosCodes.getOrElse(pickedPlayerIndex) { picked.posCode }
+                        val slotEval = PositionSystemEngine.evaluatePosition(picked, slotPos)
+                        val roleChoices = PositionSystemEngine.rolesForPosition(slotPos)
+                        val defaultRole = PositionSystemEngine.defaultRoleForPlayer(picked, slotPos)
+                        val currentRole = game.tactics.slotRoles[pickedPlayerIndex]?.takeIf { it in roleChoices } ?: defaultRole
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = when (slotEval.familiarity) {
+                                PositionFamiliarity.NATURAL -> PitchEmerald.copy(alpha = 0.14f)
+                                PositionFamiliarity.ACCOMPLISHED -> BroadcastCyan.copy(alpha = 0.14f)
+                                PositionFamiliarity.COMPETENT -> WarnAmber.copy(alpha = 0.14f)
+                                else -> AlertCrimson.copy(alpha = 0.18f)
+                            },
+                            border = BorderStroke(
+                                1.dp,
+                                when (slotEval.familiarity) {
+                                    PositionFamiliarity.NATURAL -> PitchEmerald.copy(alpha = 0.5f)
+                                    PositionFamiliarity.ACCOMPLISHED -> BroadcastCyan.copy(alpha = 0.5f)
+                                    PositionFamiliarity.COMPETENT -> WarnAmber.copy(alpha = 0.55f)
+                                    else -> AlertCrimson.copy(alpha = 0.7f)
+                                },
+                            ),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = "مركز $slotPos: ${slotEval.familiarity.labelAr}" +
+                                    (if (slotEval.penaltyPct > 0) " (-${slotEval.penaltyPct}%)" else "") +
+                                    " • قدم: ${picked.preferredFoot}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                         if (roleChoices.isNotEmpty()) {
                             Spacer(modifier = Modifier.height(6.dp))
                             TacticCycleButton(
@@ -439,7 +540,7 @@ fun SquadScreen(
                             )
                         }
                         val currentDuty = game.tactics.slotDuties[pickedPlayerIndex]
-                            ?: SquadDevelopmentEngine.defaultDutyForSlot(picked.posCode)
+                            ?: SquadDevelopmentEngine.defaultDutyForSlot(slotPos)
                         Spacer(modifier = Modifier.height(6.dp))
                         TacticCycleButton(
                             label = "واجب المركز",
@@ -770,22 +871,32 @@ fun SquadScreen(
 @Composable
 private fun PitchPlayerToken(
     player: Player,
+    slotPosCode: String,
+    posEval: com.example.data.engine.PositionEvaluation,
     isSelected: Boolean,
     isCaptain: Boolean,
     dutyBadge: String = "",
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val famBorder = when (posEval.familiarity) {
+        PositionFamiliarity.NATURAL -> PitchEmerald.copy(alpha = 0.78f)
+        PositionFamiliarity.ACCOMPLISHED -> BroadcastCyan.copy(alpha = 0.80f)
+        PositionFamiliarity.COMPETENT -> WarnAmber.copy(alpha = 0.85f)
+        PositionFamiliarity.AWKWARD -> Color(0xFFFF7A2F)
+        PositionFamiliarity.UNFAMILIAR -> AlertCrimson
+    }
     val borderColor by animateColorAsState(
         when {
             isSelected -> ChampionGold
             player.outMatches > 0 -> AlertCrimson
-            else -> PitchEmerald.copy(alpha = 0.7f)
+            else -> famBorder
         },
         label = "tokenBorder",
     )
     val bgColor = if (isSelected) Color(0xFF47370F) else VoidNavy.copy(alpha = 0.90f)
     val fitColor = FitnessColor(player.fitness, player.outMatches > 0)
+    val posMismatch = posEval.familiarity.isWarning
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -793,7 +904,7 @@ private fun PitchPlayerToken(
         modifier = modifier
             .clip(RoundedCornerShape(10.dp))
             .background(bgColor)
-            .border(if (isSelected) 2.dp else 1.dp, borderColor, RoundedCornerShape(10.dp))
+            .border(if (isSelected || posMismatch) 2.dp else 1.2.dp, borderColor, RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 4.dp, vertical = 3.dp),
     ) {
@@ -812,13 +923,20 @@ private fun PitchPlayerToken(
             Text(
                 text = buildString {
                     if (isCaptain) append("🅒")
-                    append(player.posCode)
+                    if (posMismatch) append("⚠")
+                    append(slotPosCode)
                     if (dutyBadge.isNotEmpty()) append("·$dutyBadge")
                 },
                 fontFamily = ReadexProFontFamily,
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 9.sp,
-                color = if (isCaptain) ChampionGold else TextSecondary,
+                color = when {
+                    posMismatch -> AlertCrimson
+                    isCaptain -> ChampionGold
+                    posEval.familiarity == PositionFamiliarity.COMPETENT -> WarnAmber
+                    else -> TextSecondary
+                },
+                maxLines = 1,
             )
         }
         Text(

@@ -68,8 +68,8 @@ class Phase5SquadSystemsTest {
         var state = SquadDevelopmentEngine.startPositionTraining(withFocus, outfield.id, targetPos).first
         assertEquals(targetPos, state.squadDev?.positionTraining?.get(outfield.id)?.targetPosCode)
 
-        // Simulate enough training ticks for completion
-        repeat(15) { i ->
+        // Simulate realistic multi-month retraining (~6-7 months = 28 weekly ticks)
+        repeat(28) { i ->
             state = SquadDevelopmentEngine.applyWeeklyTrainingTick(state, roundCompleted = i + 1, random = Random(i + 100)).first
         }
         val updatedPlayer = state.myTeam.players.first { it.id == outfield.id }

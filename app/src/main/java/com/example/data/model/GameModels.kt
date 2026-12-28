@@ -4,7 +4,7 @@ data class Player(
     val id: String,
     val name: String,
     val group: String,         // "حارس", "دفاع", "وسط", "هجوم"
-    val posCode: String,       // "GK", "CB", "RB", "LB", "DM", "CM", "AM", "RM", "LM", "RW", "LW", "ST", "CF", "SS"
+    val posCode: String,       // Canonical 15: "GK", "RB", "LB", "CB", "RWB", "LWB", "DM", "CM", "AM", "RM", "LM", "RW", "LW", "SS", "ST"
     val rating: Int,           // 50..95
     val age: Int,              // 17..38
     val fitness: Int = 100,    // 40..100
@@ -63,6 +63,10 @@ data class Player(
     val wantsToLeave: Boolean = false,
     // Phase 5: secondary learned positions (backward-compatible default)
     val secondaryPosCodes: List<String> = emptyList(),
+    // Realism Step 1: per-position familiarity overrides (0..100) + manual report/correction flags
+    val positionFamiliarityMap: Map<String, Int> = emptyMap(),
+    val positionVerifiedByUser: Boolean = false,
+    val positionReportNote: String = "",
 )
 
 data class Team(
@@ -805,6 +809,8 @@ data class LivePlayerState(
     val slotIndex: Int, // 0..10 for current pitch slot, >=11 for bench
     val isStarter: Boolean,
     val isOnPitch: Boolean,
+    val secondaryPosCodes: List<String> = emptyList(),
+    val positionFamiliarityMap: Map<String, Int> = emptyMap(),
     val subbedInAt: Int = -1,
     val subbedOutAt: Int = -1,
     val stamina: Float = 100f,

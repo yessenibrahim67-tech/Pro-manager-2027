@@ -891,6 +891,33 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(game = updated, toastMessage = msg) }
     }
 
+    fun autoPickBalancedLineup() {
+        val game = _uiState.value.game ?: return
+        val (updated, msg) = GameEngine.autoPickBalancedLineup(game)
+        saveAsync(updated)
+        _uiState.update { it.copy(game = updated, pickedPlayerIndex = -1, toastMessage = msg) }
+    }
+
+    fun correctPlayerPosition(
+        playerId: String,
+        newPrimaryPos: String,
+        newSecondaryPositions: List<String>,
+        newPreferredFoot: String,
+        reportNote: String,
+    ) {
+        val game = _uiState.value.game ?: return
+        val (updated, msg) = com.example.data.engine.PositionSystemEngine.correctPlayerPosition(
+            state = game,
+            playerId = playerId,
+            newPrimaryPos = newPrimaryPos,
+            newSecondaryPositions = newSecondaryPositions,
+            newPreferredFoot = newPreferredFoot,
+            reportNote = reportNote,
+        )
+        saveAsync(updated)
+        _uiState.update { it.copy(game = updated, playerNote = msg, toastMessage = msg) }
+    }
+
     fun runYouthReserveMatchNow() {
         val game = _uiState.value.game ?: return
         val ensured = SquadDevelopmentEngine.ensureInitial(game)
