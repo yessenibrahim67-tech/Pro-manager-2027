@@ -50,6 +50,7 @@ import com.example.data.model.Team
 import com.example.ui.components.ClubCrestOrLogo
 import com.example.ui.components.StatPill
 import com.example.ui.components.TacticalCard
+import com.example.ui.screens.standings.StatsAndAwardsPane
 import com.example.ui.theme.AlertCrimson
 import com.example.ui.theme.BroadcastCyan
 import com.example.ui.theme.BronzeMedal
@@ -148,7 +149,11 @@ fun StandingsScreen(
                     .padding(horizontal = 4.dp, vertical = 2.dp),
             ) {
                 Text(
-                    text = if (subTab == 0) "جدول الترتيب" else "هدافين الدوري",
+                    text = when (subTab) {
+                        0 -> "جدول الترتيب"
+                        1 -> "هدافين الدوري"
+                        else -> "الإحصائيات والجوائز العالمية"
+                    },
                     style = MaterialTheme.typography.headlineMedium,
                     color = TextPrimary,
                 )
@@ -183,6 +188,12 @@ fun StandingsScreen(
                     onClick = { onSelectSubTab(1) },
                     modifier = Modifier.testTag("standings_tab_scorers"),
                 )
+                SubTabButton(
+                    text = "الجوائز والإحصائيات",
+                    selected = subTab == 2,
+                    onClick = { onSelectSubTab(2) },
+                    modifier = Modifier.testTag("standings_tab_awards"),
+                )
             }
         }
 
@@ -216,12 +227,17 @@ fun StandingsScreen(
                 onOpenClubProfile = onOpenClubProfile,
                 modifier = Modifier.weight(1f),
             )
-        } else {
+        } else if (subTab == 1) {
             ScorersListView(
                 game = game,
                 scorers = scorers,
                 onOpenClubProfile = onOpenClubProfile,
                 onOpenMyPlayer = onOpenMyPlayer,
+                modifier = Modifier.weight(1f),
+            )
+        } else {
+            StatsAndAwardsPane(
+                game = game,
                 modifier = Modifier.weight(1f),
             )
         }
@@ -569,12 +585,13 @@ private fun SubTabButton(
     ) {
         Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier.padding(horizontal = 20.dp),
+            modifier = Modifier.padding(horizontal = 14.dp),
         ) {
             Text(
                 text = text,
                 style = MaterialTheme.typography.labelLarge,
                 color = if (selected) Color.White else TextSecondary,
+                maxLines = 1,
             )
         }
     }

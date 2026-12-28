@@ -88,6 +88,40 @@ fun MedicalCentrePane(
         modifier = modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        val weeklyLoad = game.squadDev?.lastWeeklyLoadScore ?: 55
+        val doctorLvl = com.example.data.engine.SquadDevelopmentEngine.staffLevelFor(game, "طبيب")
+        val loadColor = when {
+            weeklyLoad >= 78 -> AlertCrimson
+            weeklyLoad >= 64 -> WarnAmber
+            else -> PitchEmerald
+        }
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = CardSurface,
+            border = BorderStroke(1.dp, loadColor.copy(alpha = 0.55f)),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "حمل التدريب الأسبوعي: $weeklyLoad/100 • ${com.example.data.engine.SquadDevelopmentEngine.overloadRiskLabel(weeklyLoad)}",
+                    fontSize = 11.sp,
+                    color = loadColor,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = if (doctorLvl > 0) "طبيب الفريق: مستوى $doctorLvl/5" else "طبيب الفريق: شاغر!",
+                    fontSize = 11.sp,
+                    color = if (doctorLvl > 0) BroadcastCyan else WarnAmber,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        }
         // KPI Strip
         TacticalCard(modifier = Modifier.fillMaxWidth()) {
             Row(

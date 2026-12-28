@@ -209,49 +209,14 @@ object ClubManagementEngine {
         ) to msg
     }
 
-    fun upgradeStadium(state: GameState): Pair<GameState, String> {
-        if (state.stadiumLevel >= 5) return state to "الملعب وصل لأقصى مستوى (5/5)"
-        val cost = state.stadiumLevel * 8
-        if (state.money < cost) return state to "الميزانية غير كافية لتطوير الملعب (محتاج ${cost}م)"
-        val next = state.stadiumLevel + 1
-        val msg = "🏟️ تم تطوير الملعب إلى مستوى $next/5 (-${cost}م) — دخل التذاكر زاد!"
-        return state.copy(
-            stadiumLevel = next,
-            money = state.money - cost,
-            morale = min(100, state.morale + 4),
-            news = (listOf(msg) + state.news).take(15),
-        ) to msg
-    }
+    fun upgradeStadium(state: GameState): Pair<GameState, String> =
+        CareerBoardEngine.startTimedUpgrade(state, CareerBoardEngine.FACILITY_STADIUM)
 
-    fun upgradeTraining(state: GameState): Pair<GameState, String> {
-        val ensured = ensureInitial(state)
-        val cm = ensured.clubMgmt!!
-        if (cm.trainingLevel >= 5) return ensured to "مرافق التدريب وصلت لأقصى مستوى (5/5)"
-        val cost = cm.trainingLevel * 6
-        if (ensured.money < cost) return ensured to "الميزانية غير كافية (محتاج ${cost}م)"
-        val next = cm.trainingLevel + 1
-        val msg = "⚡ تم تطوير مرافق التدريب إلى مستوى $next/5 (-${cost}م)"
-        return ensured.copy(
-            money = ensured.money - cost,
-            news = (listOf(msg) + ensured.news).take(15),
-            clubMgmt = cm.copy(trainingLevel = next),
-        ) to msg
-    }
+    fun upgradeTraining(state: GameState): Pair<GameState, String> =
+        CareerBoardEngine.startTimedUpgrade(state, CareerBoardEngine.FACILITY_TRAINING)
 
-    fun upgradeMedical(state: GameState): Pair<GameState, String> {
-        val ensured = ensureInitial(state)
-        val cm = ensured.clubMgmt!!
-        if (cm.medicalLevel >= 5) return ensured to "المركز الطبي وصل لأقصى مستوى (5/5)"
-        val cost = cm.medicalLevel * 5
-        if (ensured.money < cost) return ensured to "الميزانية غير كافية (محتاج ${cost}م)"
-        val next = cm.medicalLevel + 1
-        val msg = "🏥 تم تطوير المركز الطبي إلى مستوى $next/5 (-${cost}م)"
-        return ensured.copy(
-            money = ensured.money - cost,
-            news = (listOf(msg) + ensured.news).take(15),
-            clubMgmt = cm.copy(medicalLevel = next),
-        ) to msg
-    }
+    fun upgradeMedical(state: GameState): Pair<GameState, String> =
+        CareerBoardEngine.startTimedUpgrade(state, CareerBoardEngine.FACILITY_MEDICAL)
 
     fun setTicketLevel(state: GameState, level: Int): Pair<GameState, String> {
         val ensured = ensureInitial(state)

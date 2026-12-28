@@ -61,6 +61,8 @@ data class Player(
     val loanMinPlayingTimePct: Int = 50,
     // Phase 2 League Pyramid: explicit transfer wish after relegation / broken expectations
     val wantsToLeave: Boolean = false,
+    // Phase 5: secondary learned positions (backward-compatible default)
+    val secondaryPosCodes: List<String> = emptyList(),
 )
 
 data class Team(
@@ -102,6 +104,8 @@ data class TacticsConfig(
     val cornerTakerName: String = "",
     val cornerRoutine: Int = 0,   // 0..3
     val freeKickRoutine: Int = 0, // 0..2
+    // Phase 5: Role duties per slot ("دفاع", "دعم", "هجوم")
+    val slotDuties: Map<Int, String> = emptyMap(),
 )
 
 data class TacticPreset(
@@ -488,6 +492,69 @@ data class StaffMember(
     val level: Int = 1, // 1..5
     val salary: Float = 0.2f,
     val bonusDesc: String = "",
+    val specialty: String = "",
+)
+
+enum class TrainingSessionType(val label: String, val emoji: String, val xpGain: Int, val fatigueDelta: Int, val famGain: Float) {
+    PHYSICAL("بدني ولياقة", "🏃", 10, 6, 0.5f),
+    ATTACK("هجومي وإنهاء", "⚽", 13, 3, 1.0f),
+    DEFENSE("دفاعي وتمركز", "🛡️", 12, 3, 1.0f),
+    TACTICAL("تكتيكي وانسجام", "🧠", 11, 2, 2.4f),
+    SET_PIECES("ركلات ثابتة", "🎯", 10, 1, 1.4f),
+    RECOVERY("استشفاء وراحة", "🧊", 3, -9, 0.2f),
+}
+
+enum class IndividualTrainingFocus(val label: String, val statHint: String) {
+    BALANCED("تطوير متوازن", "تحسّن شامل تدريجي"),
+    TECHNIQUE("مهارة وتمرير", "التمريرات والمراوغة والتحكم"),
+    FINISHING("إنهاء وتمركز", "التسديد والتمركز الهجومي"),
+    DEFENDING("دفاع وافتكاك", "الرقابة والاعتراضات"),
+    STAMINA("لياقة وتحمل", "تقليل الإجهاد ورفع الجاهزية"),
+    COMPOSURE("هدوء وثبات ذهني", "القرارات والضغط الكبير"),
+}
+
+data class PlayerPositionTraining(
+    val playerId: String,
+    val targetPosCode: String,
+    val progress: Int = 0, // 0..100
+)
+
+data class YouthMatchResult(
+    val round: Int,
+    val opponentName: String,
+    val myGoals: Int,
+    val oppGoals: Int,
+    val topScorer: String,
+    val summary: String,
+)
+
+data class StaffCandidate(
+    val id: String,
+    val role: String,
+    val name: String,
+    val level: Int,
+    val signingFee: Int,
+    val salary: Float,
+    val bonusDesc: String,
+    val specialty: String,
+)
+
+data class SquadDevelopmentState(
+    val weeklyPlan: List<TrainingSessionType> = listOf(
+        TrainingSessionType.PHYSICAL,
+        TrainingSessionType.TACTICAL,
+        TrainingSessionType.ATTACK,
+        TrainingSessionType.RECOVERY,
+        TrainingSessionType.DEFENSE,
+        TrainingSessionType.SET_PIECES,
+        TrainingSessionType.RECOVERY,
+    ),
+    val individualFocuses: Map<String, IndividualTrainingFocus> = emptyMap(),
+    val positionTraining: Map<String, PlayerPositionTraining> = emptyMap(),
+    val tacticalFamiliarity: Float = 68f, // 0..100
+    val youthMatches: List<YouthMatchResult> = emptyList(),
+    val lastTrainingNote: String = "",
+    val lastWeeklyLoadScore: Int = 55, // 0..100 (high load increases injury risk)
 )
 
 data class SponsorDeal(
@@ -642,6 +709,12 @@ data class GameState(
     val wageBudgetMillions: Double = 0.0,
     val pricingVersion: Int = 0,
     val savedMarketFilters: List<SavedMarketFilter> = emptyList(),
+    // Phase 5: Weekly training, individual focus, position training, familiarity & youth matches
+    val squadDev: SquadDevelopmentState? = null,
+    // Phase 7: Economy reports, timed facility upgrades, board warnings, licences & career history
+    val careerBoard: CareerBoardState? = null,
+    // Phase 8: Per-player/competition stats, monthly/season/world awards, TOTS & hall of fame
+    val statsAwards: StatsAwardsState? = null,
 ) {
     val myTeam: Team get() = teams[myClubIndex.coerceIn(teams.indices)]
     val totalRounds: Int get() = (teams.size - 1) * 2

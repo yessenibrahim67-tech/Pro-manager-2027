@@ -425,7 +425,9 @@ private fun InboxReaderPane(
                         )
                     }
                 }
-                if (msg.requiresAction && msg.resolvedLabel.isEmpty()) {
+                if (msg.isUrgent && msg.requiresAction && msg.resolvedLabel.isEmpty()) {
+                    StatPill("قرار مطلوب قبل المباراة", accentColor = AlertCrimson)
+                } else if (msg.requiresAction && msg.resolvedLabel.isEmpty()) {
                     StatPill("محتاج قرار", accentColor = AlertCrimson)
                 } else if (msg.resolvedLabel.isNotEmpty()) {
                     StatPill(msg.resolvedLabel, accentColor = PitchEmerald)

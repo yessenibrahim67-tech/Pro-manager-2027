@@ -59,11 +59,19 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.zIndex
 import com.example.data.engine.GameConstants
 import com.example.data.engine.GameEngine
+import com.example.data.engine.SquadDevelopmentEngine
 import com.example.data.model.GameState
+import com.example.data.model.IndividualTrainingFocus
 import com.example.data.model.Player
 import com.example.data.model.TacticsConfig
+import com.example.data.model.TrainingSessionType
+import com.example.ui.screens.squad.TrainingPlanPane
 import com.example.ui.components.FitnessColor
 import com.example.ui.components.RatingColor
 import com.example.ui.components.StatPill
@@ -98,6 +106,11 @@ fun SquadScreen(
     onUpdateTactics: ((TacticsConfig) -> TacticsConfig) -> Unit,
     onSavePreset: (String) -> Unit,
     onLoadPreset: (String) -> Unit,
+    onSwapPlayers: (Int, Int) -> Unit = { _, _ -> },
+    onSetSlotDuty: (Int, String) -> Unit = { _, _ -> },
+    onSetWeeklySession: (Int, TrainingSessionType) -> Unit = { _, _ -> },
+    onSetIndividualFocus: (String, IndividualTrainingFocus) -> Unit = { _, _ -> },
+    onStartPositionTraining: (String, String) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     val mine = game.myTeam
@@ -105,7 +118,8 @@ fun SquadScreen(
     val formation = GameConstants.FORMATIONS[game.formationIndex.coerceIn(GameConstants.FORMATIONS.indices)]
     val tacticEffect = GameEngine.currentTactic(game)
     val myStrength = GameEngine.strength(mine, game).roundToInt()
-    var tacticsPanelTab by remember { mutableIntStateOf(0) } // 0=عام, 1=ركلات ثابتة
+    val familiarity = (game.squadDev?.tacticalFamiliarity ?: 68f).roundToInt()
+    var tacticsPanelTab by remember { mutableIntStateOf(0) } // 0=التكتيك, 1=ركلات ثابتة, 2=التدريب
 
     Row(
         modifier = modifier
@@ -165,6 +179,7 @@ fun SquadScreen(
                             accentColor = ChampionGold,
                         )
                     } else {
+                        StatPill(text = "انسجام $familiarity%", accentColor = BroadcastCyan)
                         StatPill(text = "قوة $myStrength", accentColor = PitchEmerald)
                     }
                 }
@@ -262,22 +277,89 @@ fun SquadScreen(
                 val tokenHPx = with(androidx.compose.ui.platform.LocalDensity.current) { tokenH.toPx() }
 
                 val starters = players.take(11)
+                var draggingIdx by remember { mutableIntStateOf(-1) }
+                var dragOffsetX by remember { mutableFloatStateOf(0f) }
+                var dragOffsetY by remember { mutableFloatStateOf(0f) }
+                var dropTargetIdx by remember { mutableIntStateOf(-1) }
+
                 starters.forEachIndexed { idx, player ->
                     val spot = formation.spots[idx]
-                    val xOff = (spot.x * pitchW - tokenWPx / 2f).roundToInt().coerceIn(0, (pitchW - tokenWPx).roundToInt().coerceAtLeast(0))
-                    val yOff = (spot.y * pitchH - tokenHPx / 2f).roundToInt().coerceIn(0, (pitchH - tokenHPx).roundToInt().coerceAtLeast(0))
-                    val isSelected = idx == pickedPlayerIndex
+                    val baseX = (spot.x * pitchW - tokenWPx / 2f).coerceIn(0f, (pitchW - tokenWPx).coerceAtLeast(0f))
+                    val baseY = (spot.y * pitchH - tokenHPx / 2f).coerceIn(0f, (pitchH - tokenHPx).coerceAtLeast(0f))
+                    val isDragging = idx == draggingIdx
+                    val xOff = (baseX + if (isDragging) dragOffsetX else 0f).roundToInt()
+                    val yOff = (baseY + if (isDragging) dragOffsetY else 0f).roundToInt()
+                    val isSelected = idx == pickedPlayerIndex || idx == dropTargetIdx
                     val isCaptain = game.captainName == player.name && player.name.isNotEmpty()
+                    val dutyShort = when (game.tactics.slotDuties[idx]) {
+                        "هجوم" -> "ه"
+                        "دفاع" -> "د"
+                        "دعم" -> "م"
+                        else -> ""
+                    }
 
                     PitchPlayerToken(
                         player = player,
                         isSelected = isSelected,
                         isCaptain = isCaptain,
+                        dutyBadge = dutyShort,
                         onClick = { onPlayerTapped(idx) },
                         modifier = Modifier
+                            .zIndex(if (isDragging) 10f else 1f)
                             .offset { IntOffset(xOff, yOff) }
                             .width(tokenW)
                             .height(tokenH)
+                            .pointerInput(idx, pitchW, pitchH, starters.size) {
+                                detectDragGestures(
+                                    onDragStart = {
+                                        draggingIdx = idx
+                                        dragOffsetX = 0f
+                                        dragOffsetY = 0f
+                                        dropTargetIdx = -1
+                                    },
+                                    onDragCancel = {
+                                        draggingIdx = -1
+                                        dragOffsetX = 0f
+                                        dragOffsetY = 0f
+                                        dropTargetIdx = -1
+                                    },
+                                    onDragEnd = {
+                                        val target = dropTargetIdx
+                                        if (target in 0..10 && target != idx && target < starters.size) {
+                                            onSwapPlayers(idx, target)
+                                        }
+                                        draggingIdx = -1
+                                        dragOffsetX = 0f
+                                        dragOffsetY = 0f
+                                        dropTargetIdx = -1
+                                    },
+                                    onDrag = { change, dragAmount ->
+                                        change.consume()
+                                        dragOffsetX += dragAmount.x
+                                        dragOffsetY += dragAmount.y
+                                        val curCenterX = baseX + tokenWPx / 2f + dragOffsetX
+                                        val curCenterY = baseY + tokenHPx / 2f + dragOffsetY
+                                        var nearest = -1
+                                        var bestDist = Float.MAX_VALUE
+                                        starters.indices.forEach { other ->
+                                            if (other != idx) {
+                                                val osp = formation.spots[other]
+                                                val ox = osp.x * pitchW
+                                                val oy = osp.y * pitchH
+                                                val dx = curCenterX - ox
+                                                val dy = curCenterY - oy
+                                                val dist = dx * dx + dy * dy
+                                                if (dist < bestDist) {
+                                                    bestDist = dist
+                                                    nearest = other
+                                                }
+                                            }
+                                        }
+                                        val snapThreshold = (tokenWPx * 1.1f) * (tokenWPx * 1.1f)
+                                        dropTargetIdx = if (bestDist <= snapThreshold) nearest else -1
+                                    },
+                                )
+                            }
                             .testTag("starter_slot_$idx"),
                     )
                 }
@@ -356,6 +438,20 @@ fun SquadScreen(
                                 modifier = Modifier.testTag("cycle_player_role_btn"),
                             )
                         }
+                        val currentDuty = game.tactics.slotDuties[pickedPlayerIndex]
+                            ?: SquadDevelopmentEngine.defaultDutyForSlot(picked.posCode)
+                        Spacer(modifier = Modifier.height(6.dp))
+                        TacticCycleButton(
+                            label = "واجب المركز",
+                            value = currentDuty,
+                            onClick = {
+                                val nextDuty = SquadDevelopmentEngine.DUTIES[
+                                    (SquadDevelopmentEngine.DUTIES.indexOf(currentDuty) + 1) % SquadDevelopmentEngine.DUTIES.size
+                                ]
+                                onSetSlotDuty(pickedPlayerIndex, nextDuty)
+                            },
+                            modifier = Modifier.testTag("cycle_player_duty_btn"),
+                        )
                     }
                     Spacer(modifier = Modifier.height(6.dp))
                     Row(
@@ -449,7 +545,7 @@ fun SquadScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    listOf("التكتيك" to 0, "ركلات ثابتة" to 1).forEach { (title, idx) ->
+                    listOf("التكتيك" to 0, "ثابتة" to 1, "التدريب" to 2).forEach { (title, idx) ->
                         val active = tacticsPanelTab == idx
                         Surface(
                             shape = RoundedCornerShape(10.dp),
@@ -474,7 +570,15 @@ fun SquadScreen(
                     }
                 }
 
-                if (tacticsPanelTab == 1) {
+                if (tacticsPanelTab == 2) {
+                    TrainingPlanPane(
+                        game = game,
+                        selectedPlayer = players.getOrNull(pickedPlayerIndex),
+                        onSetWeeklySession = onSetWeeklySession,
+                        onSetIndividualFocus = onSetIndividualFocus,
+                        onStartPositionTraining = onStartPositionTraining,
+                    )
+                } else if (tacticsPanelTab == 1) {
                     val starterNames = players.take(11).map { it.name }.ifEmpty { listOf("-") }
                     val penTaker = game.tactics.penaltyTakerName.ifBlank { starterNames.last() }
                     val fkTaker = game.tactics.freeKickTakerName.ifBlank { starterNames.last() }
@@ -562,51 +666,55 @@ fun SquadScreen(
                     modifier = Modifier.testTag("tactic_chance_btn"),
                 )
 
-                // Preset save/load slots
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    listOf("1", "2").forEach { slot ->
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = CardSurfaceElevated,
-                            border = BorderStroke(1.dp, CardStroke),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable { onSavePreset(slot) },
+                // Preset save/load slots (3 slots)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("1", "2", "3").forEach { slot ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center,
-                                modifier = Modifier.padding(horizontal = 4.dp),
-                            ) {
-                                Icon(Icons.Default.Bookmark, contentDescription = null, tint = ChampionGold, modifier = Modifier.size(14.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("حفظ $slot", style = MaterialTheme.typography.labelSmall, color = TextPrimary)
-                            }
-                        }
-                        if (game.presets.containsKey(slot)) {
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
-                                color = PitchEmerald.copy(alpha = 0.14f),
-                                border = BorderStroke(1.dp, PitchEmerald),
+                                color = CardSurfaceElevated,
+                                border = BorderStroke(1.dp, CardStroke),
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(48.dp)
                                     .clip(RoundedCornerShape(10.dp))
-                                    .clickable { onLoadPreset(slot) },
+                                    .clickable { onSavePreset(slot) }
+                                    .testTag("save_preset_$slot"),
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.Center,
                                     modifier = Modifier.padding(horizontal = 4.dp),
                                 ) {
-                                    Icon(Icons.Default.FolderOpen, contentDescription = null, tint = PitchEmerald, modifier = Modifier.size(14.dp))
+                                    Icon(Icons.Default.Bookmark, contentDescription = null, tint = ChampionGold, modifier = Modifier.size(14.dp))
                                     Spacer(modifier = Modifier.width(4.dp))
-                                    Text("خطة $slot", style = MaterialTheme.typography.labelSmall, color = PitchEmerald)
+                                    Text("حفظ $slot", style = MaterialTheme.typography.labelSmall, color = TextPrimary)
+                                }
+                            }
+                            if (game.presets.containsKey(slot)) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = PitchEmerald.copy(alpha = 0.14f),
+                                    border = BorderStroke(1.dp, PitchEmerald),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable { onLoadPreset(slot) }
+                                        .testTag("load_preset_$slot"),
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center,
+                                        modifier = Modifier.padding(horizontal = 4.dp),
+                                    ) {
+                                        Icon(Icons.Default.FolderOpen, contentDescription = null, tint = PitchEmerald, modifier = Modifier.size(14.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("خطة $slot", style = MaterialTheme.typography.labelSmall, color = PitchEmerald)
+                                    }
                                 }
                             }
                         }
@@ -664,6 +772,7 @@ private fun PitchPlayerToken(
     player: Player,
     isSelected: Boolean,
     isCaptain: Boolean,
+    dutyBadge: String = "",
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -701,7 +810,11 @@ private fun PitchPlayerToken(
                 color = RatingColor(player.rating),
             )
             Text(
-                text = if (isCaptain) "🅒${player.posCode}" else player.posCode,
+                text = buildString {
+                    if (isCaptain) append("🅒")
+                    append(player.posCode)
+                    if (dutyBadge.isNotEmpty()) append("·$dutyBadge")
+                },
                 fontFamily = ReadexProFontFamily,
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 9.sp,

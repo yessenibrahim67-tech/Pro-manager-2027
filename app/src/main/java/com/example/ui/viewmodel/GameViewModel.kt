@@ -13,10 +13,17 @@ import com.example.data.engine.LivingWorldEngine
 import com.example.data.engine.MatchSimulationEngine
 import com.example.data.engine.MedicalCentreEngine
 import com.example.data.engine.RemoteTeamEntry
+import com.example.data.engine.CareerBoardEngine
+import com.example.data.engine.SquadDevelopmentEngine
+import com.example.data.engine.StatsAwardsEngine
+import com.example.data.model.NationalTeamJobOffer
 import com.example.data.engine.TransferEngine
 import com.example.data.engine.ValuationEngine
 import com.example.data.engine.WorldCatalog
 import com.example.data.engine.WorldTransferCatalog
+import com.example.data.model.IndividualTrainingFocus
+import com.example.data.model.StaffCandidate
+import com.example.data.model.TrainingSessionType
 import com.example.data.model.CareerSlotMeta
 import com.example.data.model.ClubBidTerms
 import com.example.data.model.DeepMarketListing
@@ -183,7 +190,10 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 val withLiving = LivingWorldEngine.ensureInitial(withEconomy)
                 val withDressing = DressingRoomEngine.ensureInitial(withLiving)
                 val withMedical = MedicalCentreEngine.ensureInitial(withDressing)
-                val withPyramid = com.example.data.engine.LeaguePyramidEngine.ensurePyramid(withMedical)
+                val withSquadDev = SquadDevelopmentEngine.ensureInitial(withMedical)
+                val withCareer = CareerBoardEngine.ensureInitial(withSquadDev)
+                val withStats = StatsAwardsEngine.ensureInitial(withCareer)
+                val withPyramid = com.example.data.engine.LeaguePyramidEngine.ensurePyramid(withStats)
                 val withPhase3 = com.example.data.engine.CalendarAndDrawsEngine.ensurePhase3State(withPyramid)
                 val migrated = ValuationEngine.recalculateSavePricing(withPhase3)
                 if (migrated.inbox !== loaded.inbox ||
@@ -197,6 +207,9 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                     migrated.livingWorld !== loaded.livingWorld ||
                     migrated.dressingRoom !== loaded.dressingRoom ||
                     migrated.medicalCentre !== loaded.medicalCentre ||
+                    migrated.squadDev !== loaded.squadDev ||
+                    migrated.careerBoard !== loaded.careerBoard ||
+                    migrated.statsAwards !== loaded.statsAwards ||
                     migrated.pricingVersion != loaded.pricingVersion
                 ) {
                     saveAsync(migrated, activeIdx)
@@ -336,22 +349,28 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                     return@launch
                 }
                 val readyState = ValuationEngine.recalculateSavePricing(
-                    MedicalCentreEngine.ensureInitial(
-                        DressingRoomEngine.ensureInitial(
-                            LivingWorldEngine.ensureInitial(
-                                EconomyEngine.ensureEconomyInitialized(
-                                    ClubManagementEngine.ensureInitial(
-                                        CompetitionsEngine.ensureInitial(
-                                            GameEngine.ensureSampleOfferIfWindowOpen(
-                                                WorldTransferCatalog.ensureWorldClubs(
-                                                    GameEngine.ensureInitialAcademy(GameEngine.ensureInitialInbox(builtState))
+                    StatsAwardsEngine.ensureInitial(
+                        CareerBoardEngine.ensureInitial(
+                        SquadDevelopmentEngine.ensureInitial(
+                        MedicalCentreEngine.ensureInitial(
+                            DressingRoomEngine.ensureInitial(
+                                LivingWorldEngine.ensureInitial(
+                                    EconomyEngine.ensureEconomyInitialized(
+                                        ClubManagementEngine.ensureInitial(
+                                            CompetitionsEngine.ensureInitial(
+                                                GameEngine.ensureSampleOfferIfWindowOpen(
+                                                    WorldTransferCatalog.ensureWorldClubs(
+                                                        GameEngine.ensureInitialAcademy(GameEngine.ensureInitialInbox(builtState))
+                                                    )
                                                 )
                                             )
-                                        )
-                                    ),
-                                    applyStartingBudget = true,
+                                        ),
+                                        applyStartingBudget = true,
+                                    )
                                 )
                             )
+                        )
+                        )
                         )
                     ),
                     force = true,
@@ -825,6 +844,16 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(game = updated) }
     }
 
+    fun swapPlayers(idxA: Int, idxB: Int) {
+        val game = _uiState.value.game ?: return
+        if (idxA == idxB || idxA !in game.myTeam.players.indices || idxB !in game.myTeam.players.indices) return
+        val updated = GameEngine.swapPlayers(game, idxA, idxB)
+        saveAsync(updated)
+        val nameA = GameEngine.shortName(updated.myTeam.players[idxA].name)
+        val nameB = GameEngine.shortName(updated.myTeam.players[idxB].name)
+        _uiState.update { it.copy(game = updated, pickedPlayerIndex = -1, toastMessage = "تم تبديل $nameA مكان $nameB") }
+    }
+
     fun setSlotRole(slotIndex: Int, roleName: String) {
         val game = _uiState.value.game ?: return
         val newRoles = game.tactics.slotRoles.toMutableMap()
@@ -832,6 +861,44 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         val updated = game.copy(tactics = game.tactics.copy(slotRoles = newRoles))
         saveAsync(updated)
         _uiState.update { it.copy(game = updated, toastMessage = "دور اللاعب اتحدد: $roleName") }
+    }
+
+    fun setSlotDuty(slotIndex: Int, duty: String) {
+        val game = _uiState.value.game ?: return
+        val updated = SquadDevelopmentEngine.setSlotDuty(game, slotIndex, duty)
+        saveAsync(updated)
+        _uiState.update { it.copy(game = updated, toastMessage = "واجب المركز اتحدد: $duty") }
+    }
+
+    fun setWeeklyTrainingSession(dayIndex: Int, sessionType: TrainingSessionType) {
+        val game = _uiState.value.game ?: return
+        val (updated, msg) = SquadDevelopmentEngine.setWeeklySession(game, dayIndex, sessionType)
+        saveAsync(updated)
+        _uiState.update { it.copy(game = updated, toastMessage = msg) }
+    }
+
+    fun setIndividualTrainingFocus(playerId: String, focus: IndividualTrainingFocus) {
+        val game = _uiState.value.game ?: return
+        val (updated, msg) = SquadDevelopmentEngine.setIndividualFocus(game, playerId, focus)
+        saveAsync(updated)
+        _uiState.update { it.copy(game = updated, toastMessage = msg) }
+    }
+
+    fun startPlayerPositionTraining(playerId: String, targetPosCode: String) {
+        val game = _uiState.value.game ?: return
+        val (updated, msg) = SquadDevelopmentEngine.startPositionTraining(game, playerId, targetPosCode)
+        saveAsync(updated)
+        _uiState.update { it.copy(game = updated, toastMessage = msg) }
+    }
+
+    fun runYouthReserveMatchNow() {
+        val game = _uiState.value.game ?: return
+        val ensured = SquadDevelopmentEngine.ensureInitial(game)
+        val dev = ensured.squadDev ?: return
+        val res = SquadDevelopmentEngine.simulateYouthMatch(ensured, ensured.round + 1)
+        val updated = ensured.copy(squadDev = dev.copy(youthMatches = (listOf(res) + dev.youthMatches).take(16)))
+        saveAsync(updated)
+        _uiState.update { it.copy(game = updated, toastMessage = "مباراة الرديف: ${res.myGoals}-${res.oppGoals} أمام ${res.opponentName}") }
     }
 
     fun saveTacticPreset(slot: String) {
@@ -854,6 +921,18 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         val game = _uiState.value.game ?: return
         if (game.isSeasonFinished || game.isFired) {
             _uiState.update { it.copy(currentScreen = AppScreen.HOME) }
+            return
+        }
+        val blockingMsg = CareerBoardEngine.blockingInboxDecision(game)
+        if (blockingMsg != null) {
+            _uiState.update {
+                it.copy(
+                    currentScreen = AppScreen.INBOX,
+                    selectedInboxId = blockingMsg.id,
+                    inboxFilter = InboxFilter.URGENT,
+                    toastMessage = "قرار عاجل مطلوب قبل خوض المباراة: ${blockingMsg.title}",
+                )
+            }
             return
         }
         val prepared = GameEngine.prepareLiveMatch(game) ?: return
@@ -1361,6 +1440,13 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(game = updated, toastMessage = msg) }
     }
 
+    fun cancelScoutingAssignment(playerId: String) {
+        val game = _uiState.value.game ?: return
+        val (updated, msg) = TransferEngine.cancelScoutingAssignment(game, playerId)
+        saveAsync(updated)
+        _uiState.update { it.copy(game = updated, toastMessage = msg) }
+    }
+
     fun toggleShortlist(playerId: String) {
         val game = _uiState.value.game ?: return
         val (updated, msg) = GameEngine.toggleShortlist(game, playerId)
@@ -1423,6 +1509,13 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     fun exerciseInboundLoanBuy(playerId: String) {
         val game = _uiState.value.game ?: return
         val (updated, msg) = TransferEngine.exerciseInboundLoanBuy(game, playerId)
+        saveAsync(updated)
+        _uiState.update { it.copy(game = updated, toastMessage = msg) }
+    }
+
+    fun returnInboundLoan(playerId: String) {
+        val game = _uiState.value.game ?: return
+        val (updated, msg) = TransferEngine.returnInboundLoan(game, playerId)
         saveAsync(updated)
         _uiState.update { it.copy(game = updated, toastMessage = msg) }
     }
@@ -1720,22 +1813,28 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             }
             saveRepo.setActiveSlotIndex(slotIndex)
             val migrated = ValuationEngine.recalculateSavePricing(
-                MedicalCentreEngine.ensureInitial(
-                    DressingRoomEngine.ensureInitial(
-                        LivingWorldEngine.ensureInitial(
-                            EconomyEngine.ensureEconomyInitialized(
-                                ClubManagementEngine.ensureInitial(
-                                    CompetitionsEngine.ensureInitial(
-                                        GameEngine.ensureSampleOfferIfWindowOpen(
-                                            WorldTransferCatalog.ensureWorldClubs(
-                                                GameEngine.ensureInitialAcademy(GameEngine.ensureInitialInbox(loaded))
+                StatsAwardsEngine.ensureInitial(
+                    CareerBoardEngine.ensureInitial(
+                    SquadDevelopmentEngine.ensureInitial(
+                    MedicalCentreEngine.ensureInitial(
+                        DressingRoomEngine.ensureInitial(
+                            LivingWorldEngine.ensureInitial(
+                                EconomyEngine.ensureEconomyInitialized(
+                                    ClubManagementEngine.ensureInitial(
+                                        CompetitionsEngine.ensureInitial(
+                                            GameEngine.ensureSampleOfferIfWindowOpen(
+                                                WorldTransferCatalog.ensureWorldClubs(
+                                                    GameEngine.ensureInitialAcademy(GameEngine.ensureInitialInbox(loaded))
+                                                )
                                             )
                                         )
-                                    )
-                                ),
-                                applyStartingBudget = false,
+                                    ),
+                                    applyStartingBudget = false,
+                                )
                             )
                         )
+                    )
+                    )
                     )
                 )
             )
@@ -1775,6 +1874,49 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
         }
+    }
+
+    fun exportActiveSaveJson(): String? {
+        val game = _uiState.value.game ?: return null
+        return saveRepo.exportSlotJson(_uiState.value.activeSlotIndex) ?: saveRepo.exportStateJson(game)
+    }
+
+    fun importSaveFromJson(rawJson: String) {
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                saveRepo.importSaveJson(rawJson)
+            }
+            result.onSuccess { (slotIdx, decoded) ->
+                val ensured = com.example.data.engine.StatsAwardsEngine.ensureInitial(
+                    com.example.data.engine.CareerBoardEngine.ensureInitial(
+                        com.example.data.engine.SquadDevelopmentEngine.ensureInitial(decoded)
+                    )
+                )
+                val refreshedSlots = withContext(Dispatchers.IO) { saveRepo.listSlots() }
+                _uiState.update {
+                    it.copy(
+                        game = ensured,
+                        saveSlots = refreshedSlots,
+                        activeSlotIndex = slotIdx,
+                        showSaveSlotsOverlay = false,
+                        currentScreen = AppScreen.HOME,
+                        selectedClubIndex = ensured.myClubIndex,
+                        toastMessage = "تم استيراد حفظ نادي ${ensured.myTeam.club} إلى المساحة ${slotIdx + 1}",
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(toastMessage = "تعذر استيراد الحفظ: ${err.message ?: "ملف غير صالح"}")
+                }
+            }
+        }
+    }
+
+    fun repairDataQuality() {
+        val game = _uiState.value.game ?: return
+        val (repaired, msg) = com.example.data.engine.DataQualityEngine.deduplicateAndRepair(game)
+        saveAsync(repaired)
+        _uiState.update { it.copy(game = repaired, toastMessage = msg) }
     }
 
     // ---- Phase 6 FM: Club Hub, Facilities, Staff, Objectives, Job Offers ----
@@ -1818,6 +1960,20 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(game = updated, toastMessage = msg) }
     }
 
+    fun hireStaffCandidate(candidate: StaffCandidate) {
+        val game = _uiState.value.game ?: return
+        val (updated, msg) = SquadDevelopmentEngine.hireStaffCandidate(game, candidate)
+        saveAsync(updated)
+        _uiState.update { it.copy(game = updated, toastMessage = msg) }
+    }
+
+    fun fireStaffMember(staffId: String) {
+        val game = _uiState.value.game ?: return
+        val (updated, msg) = SquadDevelopmentEngine.fireStaffMember(game, staffId)
+        saveAsync(updated)
+        _uiState.update { it.copy(game = updated, toastMessage = msg) }
+    }
+
     fun takeBankLoan(amountMillions: Int, seasons: Int = 3) {
         val game = _uiState.value.game ?: return
         val (updated, msg) = EconomyEngine.takeBankLoan(game, amountMillions, seasons)
@@ -1847,8 +2003,23 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun acceptJobOffer(offer: JobOffer) {
+        acceptJobWithInterview(offer, bonusBudgetMillions = 0, bonusTrust = 0, bonusReputation = 0)
+    }
+
+    fun acceptJobWithInterview(
+        offer: JobOffer,
+        bonusBudgetMillions: Int,
+        bonusTrust: Int,
+        bonusReputation: Int,
+    ) {
         val game = _uiState.value.game ?: return
-        val updated = ClubManagementEngine.acceptJobOffer(game, offer)
+        val updated = CareerBoardEngine.acceptJobWithInterview(
+            state = game,
+            offer = offer,
+            bonusBudgetMillions = bonusBudgetMillions,
+            bonusTrust = bonusTrust,
+            bonusReputation = bonusReputation,
+        )
         saveAsync(updated)
         _uiState.update {
             it.copy(
@@ -1858,6 +2029,20 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 toastMessage = "مبروك! أصبحت مدرب نادي ${updated.myTeam.club}",
             )
         }
+    }
+
+    fun upgradeManagerLicence() {
+        val game = _uiState.value.game ?: return
+        val (updated, msg) = CareerBoardEngine.upgradeLicence(game)
+        saveAsync(updated)
+        _uiState.update { it.copy(game = updated, toastMessage = msg) }
+    }
+
+    fun acceptNationalJob(offer: NationalTeamJobOffer) {
+        val game = _uiState.value.game ?: return
+        val (updated, msg) = CareerBoardEngine.acceptNationalJob(game, offer)
+        saveAsync(updated)
+        _uiState.update { it.copy(game = updated, toastMessage = msg) }
     }
 
     // ---- Phase 1: Global Search & Clickable Profiles ----

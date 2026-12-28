@@ -96,8 +96,9 @@ object MatchAtmosphereEngine {
             .coerceIn(1.02, 1.12)
 
         val trainingLvl = state.clubMgmt?.trainingLevel ?: 1
-        val familiarity = (0.68f + (state.round.coerceAtMost(12) * 0.022f) + (trainingLvl * 0.015f))
-            .coerceIn(0.66f, 0.98f)
+        val familiarity = (state.squadDev?.tacticalFamiliarity?.div(100f)
+            ?: (0.68f + (state.round.coerceAtMost(12) * 0.022f) + (trainingLvl * 0.015f)))
+            .coerceIn(0.45f, 0.99f)
 
         val homeXI = home.players.take(11).map { "${it.posCode} ${GameEngine.shortName(it.name)}" }
         val awayXI = away.players.take(11).map { "${it.posCode} ${GameEngine.shortName(it.name)}" }

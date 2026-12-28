@@ -128,26 +128,33 @@ object GameEngine {
             news = listOf("الإدارة بترحب بيك. هدفك من الإدارة ظاهر في الصفحة الرئيسية."),
         )
         return ValuationEngine.recalculateSavePricing(
-            MedicalCentreEngine.ensureInitial(
-                DressingRoomEngine.ensureInitial(
-                    LivingWorldEngine.ensureInitial(
-                        EconomyEngine.ensureEconomyInitialized(
-                            WorldTransferCatalog.ensureWorldClubs(
-                                ClubManagementEngine.ensureInitial(
-                                    CompetitionsEngine.ensureInitial(
-                                        ensureInitialAcademy(ensureInitialInbox(assignObjective(state)), random),
+            StatsAwardsEngine.ensureInitial(
+                CareerBoardEngine.ensureInitial(
+                    SquadDevelopmentEngine.ensureInitial(
+                MedicalCentreEngine.ensureInitial(
+                    DressingRoomEngine.ensureInitial(
+                        LivingWorldEngine.ensureInitial(
+                            EconomyEngine.ensureEconomyInitialized(
+                                WorldTransferCatalog.ensureWorldClubs(
+                                    ClubManagementEngine.ensureInitial(
+                                        CompetitionsEngine.ensureInitial(
+                                            ensureInitialAcademy(ensureInitialInbox(assignObjective(state)), random),
+                                            random,
+                                        ),
                                         random,
                                     ),
                                     random,
                                 ),
-                                random,
+                                applyStartingBudget = true,
                             ),
-                            applyStartingBudget = true,
+                            random,
                         ),
                         random,
-                    ),
-                    random,
-                )
+                    )
+                ),
+                random,
+            ),
+            ),
             ),
             force = true,
         )
@@ -249,6 +256,19 @@ object GameEngine {
         // Routine tweaks
         if (t.cornerRoutine == 1 || t.cornerRoutine == 2) scored *= 1.01
         if (t.freeKickRoutine == 0) scored *= 1.01
+        // Phase 5: Role duties (دفاع / دعم / هجوم) & tactical familiarity
+        t.slotDuties.values.forEach { duty ->
+            when (duty) {
+                "هجوم" -> { scored *= 1.008; conceded *= 1.007 }
+                "دفاع" -> { scored *= 0.994; conceded *= 0.990 }
+                else -> { scored *= 1.002; conceded *= 0.999 }
+            }
+        }
+        state.squadDev?.tacticalFamiliarity?.let { fam ->
+            val famBonus = ((fam - 70f) / 100f) * 0.06
+            scored *= (1.0 + famBonus).coerceIn(0.96, 1.03)
+            conceded *= (1.0 - famBonus * 0.8).coerceIn(0.97, 1.03)
+        }
 
         return TacticEffectSummary(
             mentalityName = GameConstants.MENTALITIES[t.mentality.coerceIn(GameConstants.MENTALITIES.indices)],
@@ -987,10 +1007,26 @@ object GameEngine {
         val (pendingState, pendingNews) = TransferEngine.activatePendingTransfersIfWindowOpen(aiState)
         val (worldState, worldNews) = LivingWorldEngine.onMatchdayTick(pendingState, nextRoundNum, random)
         val (dressingState, dressingNews) = DressingRoomEngine.onMatchdayTick(worldState, won, draw, nextRoundNum, random)
-        val (medicalState, medicalNews) = MedicalCentreEngine.onMatchdayTick(dressingState, playedIds, nextRoundNum, random)
+        val (trainingState, trainingNews) = SquadDevelopmentEngine.applyWeeklyTrainingTick(dressingState, nextRoundNum, random)
+        val (medicalState, medicalNews) = MedicalCentreEngine.onMatchdayTick(trainingState, playedIds, nextRoundNum, random)
         val (pyramidState, pyramidNews) = LeaguePyramidEngine.simulateRoundTick(medicalState, nextRoundNum, random)
-        val nextState = pyramidState.copy(
-            news = (pyramidNews + medicalNews + dressingNews + worldNews + econNews + pendingNews + aiNews + scoutNews + pyramidState.news).take(18)
+        val (careerState, careerNews) = CareerBoardEngine.onMatchdayTick(
+            state = pyramidState,
+            isHome = isHomeMatch,
+            won = won,
+            draw = draw,
+            roundCompleted = nextRoundNum,
+        )
+        val (statsState, statsNews) = StatsAwardsEngine.recordMatchStats(
+            state = careerState,
+            session = session.copy(ratings = ratingsList),
+            myScored = myScored,
+            myAgainst = myAgainst,
+            roundCompleted = nextRoundNum,
+            random = random,
+        )
+        val nextState = statsState.copy(
+            news = (statsNews + careerNews + pyramidNews + medicalNews + trainingNews + dressingNews + worldNews + econNews + pendingNews + aiNews + scoutNews + statsState.news).take(18)
         ).let { ClubManagementEngine.refreshObjectives(it) }
 
         val pressQs = generatePressQuestions(
@@ -1060,6 +1096,7 @@ object GameEngine {
         newNews.add(0, compTransition.tierNewsLine)
 
         val agedTeams = state.teams.map { team ->
+            val usedNamesInTeam = team.players.map { it.name }.toMutableSet()
             val players = team.players.map { p ->
                 var np = p.copy(
                     age = p.age + 1,
@@ -1080,10 +1117,20 @@ object GameEngine {
                     if (team.id == state.myTeam.id) {
                         newNews.add(0, "👋 ${np.name} اعتزل، وطلع مكانه ناشئ")
                     }
-                    makePlayer(np.group, 55, 74, shirtNumber = np.shirtNumber, random = random).copy(
+                    val regen = makePlayer(
+                        group = np.group,
+                        low = 55,
+                        high = 74,
+                        shirtNumber = np.shirtNumber,
+                        random = random,
+                        leagueSlug = state.leagueSlug,
+                        usedNames = usedNamesInTeam,
+                    ).copy(
                         age = random.nextInt(17, 21),
                         contractYears = 3,
                     )
+                    usedNamesInTeam.add(regen.name)
+                    regen
                 } else {
                     np
                 }
@@ -1108,7 +1155,8 @@ object GameEngine {
         }
         val nextSeasonNum = state.season + 1
         val intakeCount = (6 + state.academyLevel).coerceAtMost(10)
-        val used = (state.myTeam.players.map { it.name } + agedYouth.map { it.player.name }).toMutableSet()
+        val myAgedPlayers = agedTeams.getOrNull(state.myClubIndex)?.players ?: state.myTeam.players
+        val used = (myAgedPlayers.map { it.name } + agedYouth.map { it.player.name }).toMutableSet()
         val freshIntake = generateYouthIntakeBatch(
             season = nextSeasonNum,
             academyLevel = state.academyLevel,
@@ -1214,8 +1262,14 @@ object GameEngine {
         val (activated, actNews) = TransferEngine.activatePendingTransfersIfWindowOpen(instSettled)
         val dressingSeason = DressingRoomEngine.onSeasonTransition(activated, myPos, random)
         val medicalSeason = MedicalCentreEngine.onSeasonTransition(dressingSeason)
-        return medicalSeason.copy(news = (pyramidSeasonNews + livingSeasonNews + actNews + instNews + econSeasonNews + medicalSeason.news).take(18))
-            .let { ClubManagementEngine.refreshObjectives(it) }
+        val awardsSource = StatsAwardsEngine.onSeasonTransition(state, myPos, random)
+        val ceremonyInboxItem = awardsSource.inbox.firstOrNull { it.id == "world_awards_s${state.season}" }
+        val finalSeasonState = medicalSeason.copy(
+            statsAwards = awardsSource.statsAwards,
+            inbox = (listOfNotNull(ceremonyInboxItem) + medicalSeason.inbox).take(40),
+            news = (pyramidSeasonNews + livingSeasonNews + actNews + instNews + econSeasonNews + medicalSeason.news).take(18),
+        )
+        return ClubManagementEngine.refreshObjectives(finalSeasonState)
     }
 
     fun ensureInitialInbox(state: GameState): GameState {

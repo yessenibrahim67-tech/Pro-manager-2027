@@ -102,6 +102,8 @@ fun TransfersScreen(
     onSaveFilter: (String) -> Unit = {},
     onApplySavedFilter: (String) -> Unit = {},
     onDeleteSavedFilter: (String) -> Unit = {},
+    onCancelScouting: (String) -> Unit = {},
+    onReturnInboundLoan: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val windowStatus = game.transferWindowStatus
@@ -387,6 +389,7 @@ fun TransfersScreen(
                 game = game,
                 isFetchingLeague = isFetchingWorldLeague,
                 onFetchWorldLeague = onFetchWorldLeague,
+                onCancelScouting = onCancelScouting,
                 modifier = Modifier.weight(1f),
             )
             2 -> IncomingOffersDeepTab(
@@ -401,6 +404,7 @@ fun TransfersScreen(
             3 -> ContractsAndLoansTab(
                 game = game,
                 onExerciseBuyOption = onExerciseBuyOption,
+                onReturnInboundLoan = onReturnInboundLoan,
                 modifier = Modifier.weight(1f),
             )
             else -> TransferHistoryDeepTab(

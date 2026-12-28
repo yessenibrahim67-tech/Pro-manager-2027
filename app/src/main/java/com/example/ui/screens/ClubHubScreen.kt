@@ -59,14 +59,23 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.engine.CareerBoardEngine
 import com.example.data.engine.ClubManagementEngine
 import com.example.data.engine.GameEngine
+import com.example.data.engine.SquadDevelopmentEngine
+import com.example.data.engine.ValuationEngine
 import com.example.data.model.BoardObjective
 import com.example.data.model.ClubManagementState
+import com.example.data.model.FacilityUpgradeProject
 import com.example.data.model.GameState
 import com.example.data.model.JobOffer
+import com.example.data.model.NationalTeamJobOffer
 import com.example.data.model.RehabPlan
+import com.example.data.model.StaffCandidate
 import com.example.data.model.StaffMember
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.TextButton
 import com.example.ui.components.ClubCrestOrLogo
 import com.example.ui.components.StatPill
 import com.example.ui.components.TacticalCard
@@ -114,6 +123,11 @@ fun ClubHubScreen(
     onRestPlayerInMedical: (String) -> Unit = {},
     onPostponeCalendarEvent: (String) -> Unit = {},
     onScheduleFriendly: () -> Unit = {},
+    onHireStaffCandidate: (StaffCandidate) -> Unit = {},
+    onFireStaffMember: (String) -> Unit = {},
+    onAcceptJobWithInterview: (JobOffer, Int, Int, Int) -> Unit = { offer, _, _, _ -> onAcceptJobOffer(offer) },
+    onUpgradeManagerLicence: () -> Unit = {},
+    onAcceptNationalJob: (NationalTeamJobOffer) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val cm = remember(game.clubMgmt, game.season, game.round, game.myClubIndex) {
@@ -183,16 +197,21 @@ fun ClubHubScreen(
                     onRepayDebtEarly = onRepayDebtEarly,
                 )
                 1 -> StaffPane(
+                    game = game,
                     money = game.money,
                     cm = cm,
                     onUpgradeStaff = onUpgradeStaff,
+                    onHireStaffCandidate = onHireStaffCandidate,
+                    onFireStaffMember = onFireStaffMember,
                 )
                 2 -> ObjectivesAndOffersPane(
                     game = game,
                     cm = cm,
                     onClaimObjective = onClaimObjective,
                     onRefreshJobOffers = onRefreshJobOffers,
-                    onAcceptJobOffer = onAcceptJobOffer,
+                    onAcceptJobWithInterview = onAcceptJobWithInterview,
+                    onUpgradeManagerLicence = onUpgradeManagerLicence,
+                    onAcceptNationalJob = onAcceptNationalJob,
                 )
                 3 -> CalendarAndArchivePane(
                     game = game,
@@ -292,9 +311,9 @@ private fun FinancesAndFacilitiesPane(
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("الوضع المالي للنادي", style = MaterialTheme.typography.titleMedium, color = ChampionGold)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        StatBox("الميزانية", "${game.money} م", ChampionGold, Modifier.weight(1f))
-                        StatBox("رواتب/مباراة", String.format("%.1f م", wages), AlertCrimson, Modifier.weight(1f))
-                        StatBox("دخل متوقع", String.format("+%.1f م", gateInc), PitchEmerald, Modifier.weight(1f))
+                        StatBox("الميزانية", ValuationEngine.formatEuroInt(game.money), ChampionGold, Modifier.weight(1f))
+                        StatBox("رواتب/مباراة", ValuationEngine.formatEuroFloat(wages), AlertCrimson, Modifier.weight(1f))
+                        StatBox("دخل متوقع", "+${ValuationEngine.formatEuroFloat(gateInc)}", PitchEmerald, Modifier.weight(1f))
                     }
                 }
             }
@@ -349,16 +368,17 @@ private fun FinancesAndFacilitiesPane(
                         ) {
                             Column {
                                 Text(sp.name, style = MaterialTheme.typography.labelLarge, color = TextPrimary)
-                                Text("متبقي ${sp.remainingMatches} مباراة • مكافأة فوز: +${sp.bonusOnWin}م", fontSize = 11.sp, color = TextSecondary)
+                                Text("متبقي ${sp.remainingMatches} مباراة • مكافأة فوز: +${ValuationEngine.formatEuroInt(sp.bonusOnWin)}", fontSize = 11.sp, color = TextSecondary)
                             }
-                            StatPill(String.format("+%.2fم/ماتش", sp.perMatchIncome), accentColor = PitchEmerald)
+                            StatPill("+${ValuationEngine.formatEuroFloat(sp.perMatchIncome)}/ماتش", accentColor = PitchEmerald)
                         }
                     }
                 }
             }
         }
 
-        // Right: Facilities Upgrades
+        // Right: Facilities Upgrades (Timed construction projects)
+        val activeUpgrades = game.careerBoard?.activeUpgrades.orEmpty()
         Column(
             modifier = Modifier
                 .weight(1f)
@@ -368,31 +388,34 @@ private fun FinancesAndFacilitiesPane(
         ) {
             FacilityUpgradeCard(
                 title = "الملعب الرئيسي",
-                desc = "يرفع دخل التذاكر وسعة الجماهير كل مباراة",
+                desc = "يرفع دخل التذاكر وسعة الجماهير كل مباراة (مدة التنفيذ: 6 جولات)",
                 level = game.stadiumLevel,
                 cost = game.stadiumLevel * 8,
                 money = game.money,
                 icon = Icons.Default.Stadium,
+                activeProject = activeUpgrades.firstOrNull { it.facilityKey == CareerBoardEngine.FACILITY_STADIUM },
                 onUpgrade = onUpgradeStadium,
                 testTag = "upgrade_stadium_button",
             )
             FacilityUpgradeCard(
                 title = "مرافق التدريب",
-                desc = "تسرّع تطور اللاعبين وترفع الجاهزية التكتيكية",
+                desc = "تسرّع تطور اللاعبين وترفع الجاهزية التكتيكية (مدة التنفيذ: 4 جولات)",
                 level = cm.trainingLevel,
                 cost = cm.trainingLevel * 6,
                 money = game.money,
                 icon = Icons.Default.FitnessCenter,
+                activeProject = activeUpgrades.firstOrNull { it.facilityKey == CareerBoardEngine.FACILITY_TRAINING },
                 onUpgrade = onUpgradeTraining,
                 testTag = "upgrade_training_button",
             )
             FacilityUpgradeCard(
                 title = "المركز الطبي",
-                desc = "يقلل فرص الإصابات ويسرّع عودة المصابين",
+                desc = "يقلل فرص الإصابات ويسرّع عودة المصابين (مدة التنفيذ: 3 جولات)",
                 level = cm.medicalLevel,
                 cost = cm.medicalLevel * 5,
                 money = game.money,
                 icon = Icons.Default.LocalHospital,
+                activeProject = activeUpgrades.firstOrNull { it.facilityKey == CareerBoardEngine.FACILITY_MEDICAL },
                 onUpgrade = onUpgradeMedical,
                 testTag = "upgrade_medical_button",
             )
@@ -444,7 +467,7 @@ private fun SquadAnalyticsCard(game: GameState) {
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                 StatBox("متوسط العمر", String.format("%.1f سنة", avgAge), BroadcastCyan, Modifier.weight(1f))
-                StatBox("قيمة الفريق", "${totalVal} م", ChampionGold, Modifier.weight(1f))
+                StatBox("قيمة الفريق", ValuationEngine.formatEuroInt(totalVal), ChampionGold, Modifier.weight(1f))
                 StatBox("عقود بتنتهي", "$expiringCount لاعب", if (expiringCount > 0) WarnAmber else PitchEmerald, Modifier.weight(1f))
             }
             lineAverages.forEach { (lineName, avg) ->
@@ -497,27 +520,32 @@ private fun FacilityUpgradeCard(
     cost: Int,
     money: Int,
     icon: ImageVector,
+    activeProject: FacilityUpgradeProject? = null,
     onUpgrade: () -> Unit,
     testTag: String,
 ) {
     val isMax = level >= 5
-    TacticalCard(modifier = Modifier.fillMaxWidth()) {
+    val isBuilding = activeProject != null
+    TacticalCard(
+        borderColor = if (isBuilding) BroadcastCyan.copy(alpha = 0.65f) else CardStroke,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.weight(1f)) {
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .size(40.dp)
                             .clip(RoundedCornerShape(10.dp))
-                            .background(PitchEmeraldDark)
-                            .border(1.dp, PitchEmerald.copy(alpha = 0.6f), RoundedCornerShape(10.dp)),
+                            .background(if (isBuilding) BroadcastCyan.copy(alpha = 0.16f) else PitchEmeraldDark)
+                            .border(1.dp, (if (isBuilding) BroadcastCyan else PitchEmerald).copy(alpha = 0.6f), RoundedCornerShape(10.dp)),
                     ) {
-                        Icon(icon, contentDescription = null, tint = PitchEmerald, modifier = Modifier.size(22.dp))
+                        Icon(icon, contentDescription = null, tint = if (isBuilding) BroadcastCyan else PitchEmerald, modifier = Modifier.size(22.dp))
                     }
                     Column {
                         Text(title, style = MaterialTheme.typography.titleSmall, color = TextPrimary, fontWeight = FontWeight.Bold)
@@ -540,9 +568,24 @@ private fun FacilityUpgradeCard(
                 }
             }
 
+            if (activeProject != null) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.testTag("building_progress_${activeProject.facilityKey}")) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("قيد الإنشاء إلى مستوى ${activeProject.targetLevel}/5", fontSize = 11.sp, color = BroadcastCyan, fontWeight = FontWeight.Bold)
+                        Text("باقي ${activeProject.roundsRemaining} جولات", fontSize = 11.sp, color = ChampionGold, fontWeight = FontWeight.Bold)
+                    }
+                    LinearProgressIndicator(
+                        progress = { activeProject.progress },
+                        color = BroadcastCyan,
+                        trackColor = VoidNavy,
+                        modifier = Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(4.dp)),
+                    )
+                }
+            }
+
             Button(
                 onClick = onUpgrade,
-                enabled = !isMax && money >= cost,
+                enabled = !isMax && !isBuilding && money >= cost,
                 colors = ButtonDefaults.buttonColors(containerColor = PitchEmeraldDeep, contentColor = Color.White),
                 shape = RoundedCornerShape(10.dp),
                 modifier = Modifier
@@ -550,7 +593,14 @@ private fun FacilityUpgradeCard(
                     .height(48.dp)
                     .testTag(testTag),
             ) {
-                Text(if (isMax) "أقصى مستوى ✓" else "تطوير مقابل $cost مليون", style = MaterialTheme.typography.labelLarge)
+                Text(
+                    when {
+                        isMax -> "أقصى مستوى ✓"
+                        isBuilding -> "قيد الإنشاء (باقي ${activeProject.roundsRemaining} جولات)"
+                        else -> "بدء التطوير (${ValuationEngine.formatEuroInt(cost)})"
+                    },
+                    style = MaterialTheme.typography.labelLarge,
+                )
             }
         }
     }
@@ -558,16 +608,187 @@ private fun FacilityUpgradeCard(
 
 @Composable
 private fun StaffPane(
+    game: GameState,
     money: Int,
     cm: ClubManagementState,
     onUpgradeStaff: (String) -> Unit,
+    onHireStaffCandidate: (StaffCandidate) -> Unit,
+    onFireStaffMember: (String) -> Unit,
 ) {
+    var hiringRole by remember { mutableStateOf<String?>(null) }
+    var candidates by remember { mutableStateOf<List<StaffCandidate>>(emptyList()) }
+    val adviceList = remember(game.clubMgmt?.staff, game.squadDev, game.medicalCentre, game.academyLevel, game.scoutLevel) {
+        SquadDevelopmentEngine.staffAdviceSummary(game)
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        items(cm.staff, key = { it.id }) { member ->
-            StaffRowCard(member = member, money = money, onUpgrade = { onUpgradeStaff(member.id) })
+        item(key = "staff_advice_card") {
+            TacticalCard(
+                borderColor = BroadcastCyan.copy(alpha = 0.45f),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = "تقارير ونصائح الجهاز الفني (جودة التقرير تعتمد على مستوى الكادر)",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = ChampionGold,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    adviceList.forEach { (role, tip) ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = "$role:",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = BroadcastCyan,
+                            )
+                            Text(
+                                text = tip,
+                                fontSize = 11.sp,
+                                color = TextSecondary,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        val rolesToShow = SquadDevelopmentEngine.ALL_STAFF_ROLES
+        items(rolesToShow, key = { it.first }) { (role, desc) ->
+            val member = cm.staff.firstOrNull { it.role == role }
+            if (member != null) {
+                StaffRowCard(
+                    member = member,
+                    money = money,
+                    onUpgrade = { onUpgradeStaff(member.id) },
+                    onHireReplacement = {
+                        hiringRole = role
+                        candidates = SquadDevelopmentEngine.generateStaffCandidates(game, role)
+                    },
+                    onFire = { onFireStaffMember(member.id) },
+                )
+            } else {
+                VacantStaffCard(
+                    role = role,
+                    desc = desc,
+                    onHireClick = {
+                        hiringRole = role
+                        candidates = SquadDevelopmentEngine.generateStaffCandidates(game, role)
+                    },
+                )
+            }
+        }
+    }
+
+    if (hiringRole != null) {
+        AlertDialog(
+            onDismissRequest = { hiringRole = null },
+            containerColor = VoidNavy,
+            title = {
+                Text(
+                    text = "توظيف: $hiringRole",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Color.White,
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    candidates.forEach { cand ->
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = CardSurface,
+                            border = BorderStroke(1.dp, CardStroke),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(cand.name, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                    Text(
+                                        text = "مستوى ${cand.level}/5 • تخصص: ${cand.specialty.ifBlank { "عام" }}",
+                                        color = TextSecondary,
+                                        fontSize = 11.sp,
+                                    )
+                                    Text(
+                                        text = String.format("مقدم %dم • راتب %.2fم", cand.signingFee, cand.salary),
+                                        color = BroadcastCyan,
+                                        fontSize = 11.sp,
+                                    )
+                                }
+                                Button(
+                                    onClick = {
+                                        onHireStaffCandidate(cand)
+                                        hiringRole = null
+                                    },
+                                    enabled = money >= cand.signingFee,
+                                    colors = ButtonDefaults.buttonColors(containerColor = PitchEmeraldDeep, contentColor = Color.White),
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("hire_candidate_${cand.id}"),
+                                ) {
+                                    Text("توقيع", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { hiringRole = null }) {
+                    Text("إغلاق", color = TextSecondary)
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun VacantStaffCard(
+    role: String,
+    desc: String,
+    onHireClick: () -> Unit,
+) {
+    TacticalCard(
+        borderColor = WarnAmber.copy(alpha = 0.6f),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text("$role — (منصب شاغر)", style = MaterialTheme.typography.titleSmall, color = WarnAmber, fontWeight = FontWeight.Bold)
+                Text(desc, fontSize = 11.sp, color = TextSecondary)
+            }
+            Button(
+                onClick = onHireClick,
+                colors = ButtonDefaults.buttonColors(containerColor = ChampionGold, contentColor = VoidNavy),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .height(48.dp)
+                    .testTag("hire_vacant_$role"),
+            ) {
+                Text("توظيف", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            }
         }
     }
 }
@@ -577,47 +798,91 @@ private fun StaffRowCard(
     member: StaffMember,
     money: Int,
     onUpgrade: () -> Unit,
+    onHireReplacement: () -> Unit,
+    onFire: () -> Unit,
 ) {
     val cost = member.level * 4
     val isMax = member.level >= 5
     TacticalCard(modifier = Modifier.fillMaxWidth()) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.weight(1f)) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .size(46.dp)
-                        .clip(CircleShape)
-                        .background(BroadcastCyan.copy(alpha = 0.16f))
-                        .border(1.5.dp, BroadcastCyan.copy(alpha = 0.6f), CircleShape),
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.weight(1f),
                 ) {
-                    Icon(Icons.Default.Badge, contentDescription = null, tint = BroadcastCyan, modifier = Modifier.size(22.dp))
-                }
-                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text("${member.role} — ${member.name}", style = MaterialTheme.typography.titleSmall, color = TextPrimary, fontWeight = FontWeight.Bold)
-                    Text(member.bonusDesc, fontSize = 11.sp, color = TextSecondary)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        StatPill("مستوى ${member.level}/5", accentColor = ChampionGold)
-                        StatPill(String.format("راتب %.2fم", member.salary), accentColor = BroadcastCyan)
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(46.dp)
+                            .clip(CircleShape)
+                            .background(BroadcastCyan.copy(alpha = 0.16f))
+                            .border(1.5.dp, BroadcastCyan.copy(alpha = 0.6f), CircleShape),
+                    ) {
+                        Icon(Icons.Default.Badge, contentDescription = null, tint = BroadcastCyan, modifier = Modifier.size(22.dp))
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text("${member.role} — ${member.name}", style = MaterialTheme.typography.titleSmall, color = TextPrimary, fontWeight = FontWeight.Bold)
+                        Text(member.bonusDesc, fontSize = 11.sp, color = TextSecondary)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            StatPill("مستوى ${member.level}/5", accentColor = ChampionGold)
+                            StatPill("راتب ${ValuationEngine.formatEuroFloat(member.salary)}", accentColor = BroadcastCyan)
+                            if (member.specialty.isNotBlank()) {
+                                StatPill(member.specialty, accentColor = PitchEmerald)
+                            }
+                        }
                     }
                 }
             }
-            Button(
-                onClick = onUpgrade,
-                enabled = !isMax && money >= cost,
-                colors = ButtonDefaults.buttonColors(containerColor = PitchEmeraldDeep, contentColor = Color.White),
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier
-                    .height(48.dp)
-                    .testTag("upgrade_${member.id}"),
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(if (isMax) "أقصى مستوى" else "ترقية (${cost}م)", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Button(
+                    onClick = onUpgrade,
+                    enabled = !isMax && money >= cost,
+                    colors = ButtonDefaults.buttonColors(containerColor = PitchEmeraldDeep, contentColor = Color.White),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("upgrade_${member.id}"),
+                ) {
+                    Text(if (isMax) "أقصى مستوى" else "ترقية (${ValuationEngine.formatEuroInt(cost)})", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+                OutlinedButton(
+                    onClick = onHireReplacement,
+                    border = BorderStroke(1.dp, BroadcastCyan),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = BroadcastCyan),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("replace_${member.id}"),
+                ) {
+                    Text("بديل", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+                OutlinedButton(
+                    onClick = onFire,
+                    border = BorderStroke(1.dp, AlertCrimson.copy(alpha = 0.7f)),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = AlertCrimson),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .weight(0.8f)
+                        .height(48.dp)
+                        .testTag("fire_${member.id}"),
+                ) {
+                    Text("إقالة", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
             }
         }
     }
@@ -629,13 +894,28 @@ private fun ObjectivesAndOffersPane(
     cm: ClubManagementState,
     onClaimObjective: (String) -> Unit,
     onRefreshJobOffers: () -> Unit,
-    onAcceptJobOffer: (JobOffer) -> Unit,
+    onAcceptJobWithInterview: (JobOffer, Int, Int, Int) -> Unit,
+    onUpgradeManagerLicence: () -> Unit,
+    onAcceptNationalJob: (NationalTeamJobOffer) -> Unit,
 ) {
+    val cb = remember(game.careerBoard, game.season, game.round, game.trust) {
+        game.careerBoard ?: CareerBoardEngine.ensureInitial(game).careerBoard
+    }
+    val nationalOffer = remember(game.careerBoard, game.competitions) {
+        CareerBoardEngine.availableNationalJobOffer(game)
+    }
+    var interviewingOffer by remember { mutableStateOf<JobOffer?>(null) }
+    var interviewStep by remember { mutableStateOf(0) }
+    var interviewBudgetBonus by remember { mutableStateOf(0) }
+    var interviewTrustBonus by remember { mutableStateOf(0) }
+    var interviewRepBonus by remember { mutableStateOf(0) }
+    var interviewNote by remember { mutableStateOf("") }
+
     Row(
         modifier = Modifier.fillMaxSize(),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // Board Objectives
+        // Left: Manager Career + Board Warnings + Objectives
         Column(
             modifier = Modifier
                 .weight(1.1f)
@@ -643,13 +923,83 @@ private fun ObjectivesAndOffersPane(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            if (cb != null) {
+                val nextLic = cb.licence.next()
+                TacticalCard(
+                    borderColor = ChampionGold.copy(alpha = 0.55f),
+                    modifier = Modifier.fillMaxWidth().testTag("manager_career_card"),
+                ) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("مسيرة المدرب: ${game.coachName}", style = MaterialTheme.typography.titleSmall, color = ChampionGold, fontWeight = FontWeight.Bold)
+                            StatPill("سمعة ${cb.managerReputation}/99", accentColor = BroadcastCyan)
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            StatBox("الرخصة", cb.licence.shortLabel, PitchEmerald, Modifier.weight(1f))
+                            StatBox(
+                                "إنذارات الإدارة",
+                                "${cb.boardWarnings}/${cb.maxBoardWarnings}",
+                                if (cb.boardWarnings >= 2) AlertCrimson else if (cb.boardWarnings == 1) WarnAmber else PitchEmerald,
+                                Modifier.weight(1f),
+                            )
+                            StatBox("الألقاب", "${cb.trophies.size}", ChampionGold, Modifier.weight(1f))
+                        }
+                        if (cb.fanExpectationLabel.isNotBlank()) {
+                            Text("توقعات الجماهير: ${cb.fanExpectationLabel}", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                        }
+                        if (cb.activeNationalJob.isNotBlank()) {
+                            StatPill("مدرب منتخب ${cb.activeNationalJob}", accentColor = PitchEmerald)
+                        }
+                        if (nextLic != null) {
+                            Button(
+                                onClick = onUpgradeManagerLicence,
+                                enabled = game.stats.wins >= nextLic.requiredWins && game.money >= nextLic.costMillions,
+                                colors = ButtonDefaults.buttonColors(containerColor = PitchEmeraldDeep, contentColor = Color.White),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("upgrade_licence_button"),
+                            ) {
+                                Text(
+                                    "الترقية لـ ${nextLic.shortLabel} (${ValuationEngine.formatEuroInt(nextLic.costMillions)} • مطلوب ${nextLic.requiredWins} فوز)",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                )
+                            }
+                        } else {
+                            Text("وصلت لأعلى رخصة تدريبية (Pro) ✓", fontSize = 11.sp, color = PitchEmerald, fontWeight = FontWeight.Bold)
+                        }
+                        if (cb.trophies.isNotEmpty()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text("خزانة البطولات", fontSize = 11.sp, color = ChampionGold, fontWeight = FontWeight.Bold)
+                                cb.trophies.take(4).forEach { t ->
+                                    Text("• ${t.title} — ${t.clubName} (موسم ${t.season})", fontSize = 11.sp, color = TextPrimary)
+                                }
+                            }
+                        }
+                        if (cb.careerClubsHistory.isNotEmpty()) {
+                            Text(
+                                "الأندية: ${cb.careerClubsHistory.joinToString(" ← ")}",
+                                fontSize = 11.sp,
+                                color = TextSecondary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+
             Text("أهداف ومهام الإدارة (موسم ${game.season})", style = MaterialTheme.typography.titleMedium, color = ChampionGold)
             cm.objectives.forEach { obj ->
-                ObjectiveCard(obj = obj, onClaim = { onClaimObjective(obj.id) })
+                ObjectiveCard(obj = obj, penalized = cb?.penalizedObjectiveIds?.contains(obj.id) == true, onClaim = { onClaimObjective(obj.id) })
             }
         }
 
-        // Job Offers
+        // Right: Job Offers + National Team Offer
         Column(
             modifier = Modifier
                 .weight(0.95f)
@@ -657,6 +1007,27 @@ private fun ObjectivesAndOffersPane(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            if (nationalOffer != null) {
+                TacticalCard(
+                    borderColor = PitchEmerald.copy(alpha = 0.7f),
+                    modifier = Modifier.fillMaxWidth().testTag("national_job_offer_card"),
+                ) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("عرض تدريب منتخب وطني!", style = MaterialTheme.typography.titleSmall, color = PitchEmerald, fontWeight = FontWeight.Bold)
+                        Text("منتخب ${nationalOffer.nationName} • تصنيف الفيفا: #${nationalOffer.fifaRank}", fontSize = 11.sp, color = TextPrimary)
+                        Text(nationalOffer.targetDesc, fontSize = 11.sp, color = TextSecondary)
+                        Button(
+                            onClick = { onAcceptNationalJob(nationalOffer) },
+                            colors = ButtonDefaults.buttonColors(containerColor = PitchEmerald, contentColor = VoidNavy),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("accept_national_job_btn"),
+                        ) {
+                            Text("قبول تدريب منتخب ${nationalOffer.nationName}", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -689,10 +1060,17 @@ private fun ObjectivesAndOffersPane(
                                 Text(offer.clubName, style = MaterialTheme.typography.titleSmall, color = TextPrimary, fontWeight = FontWeight.Bold)
                                 Text("${offer.leagueName} • ${offer.targetDesc}", fontSize = 11.sp, color = TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
-                            StatPill("${offer.budget}م", accentColor = ChampionGold)
+                            StatPill(ValuationEngine.formatEuroInt(offer.budget), accentColor = ChampionGold)
                         }
                         Button(
-                            onClick = { onAcceptJobOffer(offer) },
+                            onClick = {
+                                interviewingOffer = offer
+                                interviewStep = 0
+                                interviewBudgetBonus = 0
+                                interviewTrustBonus = 0
+                                interviewRepBonus = 0
+                                interviewNote = ""
+                            },
                             colors = ButtonDefaults.buttonColors(containerColor = BroadcastCyan, contentColor = VoidNavy),
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier
@@ -702,22 +1080,88 @@ private fun ObjectivesAndOffersPane(
                         ) {
                             Icon(Icons.Default.WorkOutline, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("قبول العرض وتدريب ${offer.clubName}", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                            Text("مقابلة عمل — ${offer.clubName}", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                         }
                     }
                 }
             }
         }
     }
+
+    interviewingOffer?.let { offer ->
+        val questions = remember(offer.id) { CareerBoardEngine.buildInterviewQuestions(offer) }
+        val currentQ = questions.getOrNull(interviewStep)
+        AlertDialog(
+            onDismissRequest = { interviewingOffer = null },
+            containerColor = CardSurface,
+            title = {
+                Text("مقابلة عمل — إدارة ${offer.clubName}", style = MaterialTheme.typography.titleMedium, color = ChampionGold)
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (currentQ != null) {
+                        Text("السؤال ${interviewStep + 1} من ${questions.size}", fontSize = 11.sp, color = BroadcastCyan)
+                        Text(currentQ.prompt, style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+                        if (interviewNote.isNotBlank()) {
+                            Text(interviewNote, fontSize = 11.sp, color = PitchEmerald)
+                        }
+                        currentQ.options.forEach { opt ->
+                            Button(
+                                onClick = {
+                                    interviewBudgetBonus += opt.bonusBudgetMillions
+                                    interviewTrustBonus += opt.bonusTrust
+                                    interviewRepBonus += opt.bonusReputation
+                                    interviewNote = opt.feedback
+                                    interviewStep += 1
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = VoidNavy, contentColor = TextPrimary),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth().height(48.dp),
+                            ) {
+                                Text(opt.label, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    } else {
+                        Text("اكتملت المقابلة بنجاح!", color = PitchEmerald, fontWeight = FontWeight.Bold)
+                        Text(
+                            "المكافآت المكتسبة: +${ValuationEngine.formatEuroInt(interviewBudgetBonus)} ميزانية • +$interviewTrustBonus% ثقة • +$interviewRepBonus سمعة",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextPrimary,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                if (currentQ == null) {
+                    Button(
+                        onClick = {
+                            onAcceptJobWithInterview(offer, interviewBudgetBonus, interviewTrustBonus, interviewRepBonus)
+                            interviewingOffer = null
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = PitchEmerald, contentColor = VoidNavy),
+                        modifier = Modifier.height(48.dp).testTag("confirm_interview_job_btn"),
+                    ) {
+                        Text("توقيع العقد", fontWeight = FontWeight.Bold)
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { interviewingOffer = null }, modifier = Modifier.height(48.dp)) {
+                    Text("إلغاء", color = TextSecondary)
+                }
+            },
+        )
+    }
 }
 
 @Composable
-private fun ObjectiveCard(obj: BoardObjective, onClaim: () -> Unit) {
+private fun ObjectiveCard(obj: BoardObjective, penalized: Boolean = false, onClaim: () -> Unit) {
     val pct = (obj.progress.toFloat() / obj.target.coerceAtLeast(1)).coerceIn(0f, 1f)
     TacticalCard(
         borderColor = when {
             obj.claimed -> CardStroke
             obj.completed -> PitchEmerald
+            penalized -> AlertCrimson.copy(alpha = 0.7f)
             else -> CardStroke
         },
         modifier = Modifier.fillMaxWidth(),
@@ -729,10 +1173,13 @@ private fun ObjectiveCard(obj: BoardObjective, onClaim: () -> Unit) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(obj.title, style = MaterialTheme.typography.titleSmall, color = if (obj.completed) PitchEmerald else TextPrimary, fontWeight = FontWeight.Bold)
+                    Text(obj.title, style = MaterialTheme.typography.titleSmall, color = if (obj.completed) PitchEmerald else if (penalized) AlertCrimson else TextPrimary, fontWeight = FontWeight.Bold)
                     Text("${obj.targetDesc} • موعد: جولة ${obj.deadlineRound}", fontSize = 11.sp, color = TextSecondary)
                 }
-                StatPill("+${obj.rewardMoney}م / +${obj.rewardTrust}%", accentColor = ChampionGold)
+                StatPill("+${ValuationEngine.formatEuroInt(obj.rewardMoney)} / +${obj.rewardTrust}%", accentColor = ChampionGold)
+            }
+            if (penalized && !obj.completed && !obj.claimed) {
+                Text("انتهت المهلة دون تحقق الهدف — تم توجيه إنذار وخصم ثقة.", fontSize = 11.sp, color = AlertCrimson)
             }
             Box(
                 modifier = Modifier
@@ -914,6 +1361,14 @@ private fun CalendarAndArchivePane(
                                 Text(aw.title, fontSize = 12.sp, color = ChampionGold, fontWeight = FontWeight.Bold)
                                 Text("${aw.winnerName} (${aw.detail})", fontSize = 11.sp, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
+                        }
+                    }
+                    val worldRes = game.statsAwards?.worldCeremonyResults.orEmpty()
+                    if (worldRes.isNotEmpty()) {
+                        Spacer(Modifier.height(4.dp))
+                        Text("أحدث الجوائز العالمية", fontSize = 12.sp, color = BroadcastCyan, fontWeight = FontWeight.Bold)
+                        worldRes.take(4).forEach { wr ->
+                            Text("${wr.category.badge} ${wr.category.label}: ${wr.winnerName} (${wr.clubName})", fontSize = 11.sp, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }

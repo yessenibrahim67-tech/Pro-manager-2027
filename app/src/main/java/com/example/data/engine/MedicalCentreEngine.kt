@@ -247,6 +247,15 @@ object MedicalCentreEngine {
         val ensured = ensureInitial(state)
         val mc = ensured.medicalCentre ?: return ensured to emptyList()
         val medLevel = ensured.clubMgmt?.medicalLevel ?: 1
+        val doctorStaffLvl = SquadDevelopmentEngine.staffLevelFor(ensured, "طبيب")
+        val effectiveMedShield = medLevel + (doctorStaffLvl / 2)
+        val weeklyLoadScore = ensured.squadDev?.lastWeeklyLoadScore ?: 55
+        val overloadBonus = when {
+            weeklyLoadScore >= 80 -> 8
+            weeklyLoadScore >= 68 -> 4
+            weeklyLoadScore <= 35 -> -5
+            else -> 0
+        }
         val news = mutableListOf<String>()
         val history = mc.medicalHistory.toMutableList()
         val inbox = ensured.inbox.toMutableList()
@@ -297,11 +306,11 @@ object MedicalCentreEngine {
             val played = p.id in playedPlayerIds
             val isInj = p.outMatches > 0 && p.outReason == "مصاب"
             var nextFatigue = if (isInj) {
-                ((prev?.fatigueLoad ?: 20) - 12).coerceAtLeast(8)
+                ((prev?.fatigueLoad ?: 20) - 12 - doctorStaffLvl).coerceAtLeast(8)
             } else if (played) {
-                ((prev?.fatigueLoad ?: 18) + 15 - medLevel).coerceIn(10, 100)
+                ((prev?.fatigueLoad ?: 18) + 15 + overloadBonus - effectiveMedShield).coerceIn(10, 100)
             } else {
-                ((prev?.fatigueLoad ?: 18) - 16).coerceAtLeast(6)
+                ((prev?.fatigueLoad ?: 18) - 16 + (overloadBonus / 2).coerceAtLeast(0) - (doctorStaffLvl / 2)).coerceAtLeast(6)
             }
             var chronic = prev?.chronicCount ?: 0
             var watchLeft = (prev?.rushedWatchMatches ?: 0)
@@ -361,7 +370,8 @@ object MedicalCentreEngine {
             // Fatigue-driven muscle strain check for overworked healthy players
             val curPlayer = players[pIdx]
             val curInj = curPlayer.outMatches > 0 && curPlayer.outReason == "مصاب"
-            if (!curInj && played && nextFatigue >= 80 && curPlayer.fitness <= 68 && random.nextInt(100) < (24 - medLevel * 3).coerceAtLeast(6)) {
+            val overloadInjAdd = if (weeklyLoadScore >= 78) 6 else 0
+            if (!curInj && played && nextFatigue >= 80 && curPlayer.fitness <= 68 && random.nextInt(100) < (24 + overloadInjAdd - effectiveMedShield * 3).coerceAtLeast(5)) {
                 val (injName, sev, len) = FATIGUE_INJURIES.random(random)
                 players[pIdx] = curPlayer.copy(outMatches = len, outReason = "مصاب")
                 updatedInjuries.add(

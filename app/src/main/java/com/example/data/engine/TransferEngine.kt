@@ -82,12 +82,30 @@ object TransferEngine {
 
     val ALL_POSITIONS = listOf("الكل", "GK", "CB", "RB", "LB", "DM", "CM", "AM", "RM", "LM", "RW", "LW", "ST", "CF")
 
+    fun effectiveScoutPower(state: GameState): Int {
+        val chiefScoutLvl = SquadDevelopmentEngine.staffLevelFor(state, "الكشاف")
+        return (state.scoutLevel + (chiefScoutLvl / 2)).coerceIn(1, 7)
+    }
+
+    fun scoutingEstimateRange(value: Int, knowledgePct: Int, minVal: Int = 40, maxVal: Int = 99): Pair<Int, Int> {
+        val safeVal = value.coerceIn(minVal, maxVal)
+        val spread = when {
+            knowledgePct >= 95 -> 0
+            knowledgePct >= 75 -> 2
+            knowledgePct >= 50 -> 4
+            knowledgePct >= 25 -> 6
+            else -> 9
+        }
+        return (safeVal - spread).coerceAtLeast(minVal) to (safeVal + spread).coerceAtMost(maxVal)
+    }
+
     fun baseKnowledgeForPlayer(state: GameState, playerId: String, isSameLeague: Boolean): Int {
         val explicit = state.scoutKnowledge[playerId]
         if (explicit != null) return explicit.coerceIn(0, 100)
-        if (playerId in state.scoutedPlayerIds || state.scoutLevel >= 5) return 100
-        return if (isSameLeague) (30 + state.scoutLevel * 9).coerceAtMost(75)
-        else (8 + state.scoutLevel * 7).coerceAtMost(45)
+        val scoutPower = effectiveScoutPower(state)
+        if (playerId in state.scoutedPlayerIds || scoutPower >= 6) return 100
+        return if (isSameLeague) (28 + scoutPower * 10).coerceAtMost(85)
+        else (8 + scoutPower * 8).coerceAtMost(58)
     }
 
     fun playerRealisticAskingPriceDouble(
@@ -404,14 +422,15 @@ object TransferEngine {
         if (state.scoutingAssignments.any { it.playerId == pid }) {
             return state to "هناك كشاف يراقب ${GameEngine.shortName(item.listing.player.name)} بالفعل"
         }
-        val cost = if (state.scoutLevel >= 4) 0 else 1
-        if (state.money < cost) return state to "الميزانية لا تكفي لإرسال كشاف (محتاج 1م)"
-        val accuracy = (55 + state.scoutLevel * 9).coerceAtMost(100)
-        // High-level scout completes immediately locally or faster abroad
+        val scoutPower = effectiveScoutPower(state)
+        val cost = if (scoutPower >= 5) 0 else 1
+        if (state.money < cost) return state to "الميزانية لا تكفي لإرسال كشاف (محتاج ${ValuationEngine.formatEuroInt(cost)})"
+        val accuracy = (52 + scoutPower * 8).coerceAtMost(100)
+        // High-level scout + Chief Scout completes immediately locally or faster abroad
         val daysNeeded = when {
-            state.scoutLevel >= 5 -> 0
-            item.isFromWorldCatalog -> max(1, 4 - state.scoutLevel)
-            else -> max(1, 3 - state.scoutLevel)
+            scoutPower >= 6 -> 0
+            item.isFromWorldCatalog -> max(1, 5 - scoutPower)
+            else -> max(1, 4 - scoutPower)
         }
         if (daysNeeded == 0) {
             return state.copy(
@@ -425,7 +444,7 @@ object TransferEngine {
             playerName = item.listing.player.name,
             clubName = item.listing.sellerClubName,
             leagueName = item.leagueName,
-            progressPct = (20 + state.scoutLevel * 8).coerceAtMost(70),
+            progressPct = (18 + scoutPower * 9).coerceAtMost(75),
             daysRemaining = daysNeeded,
             estimatedAccuracy = accuracy,
             costPaid = cost,
@@ -433,8 +452,19 @@ object TransferEngine {
         return state.copy(
             money = state.money - cost,
             scoutingAssignments = listOf(assignment) + state.scoutingAssignments,
-            scoutKnowledge = state.scoutKnowledge + (pid to max(item.knowledgePct, 55)),
-        ) to "تم إرسال كشاف لمراقبة ${GameEngine.shortName(item.listing.player.name)} ($daysNeeded أيام)"
+            scoutKnowledge = state.scoutKnowledge + (pid to max(item.knowledgePct, 50)),
+        ) to "تم إرسال كشاف لمراقبة ${GameEngine.shortName(item.listing.player.name)} ($daysNeeded أيام • دقة ~$accuracy%)"
+    }
+
+    fun cancelScoutingAssignment(
+        state: GameState,
+        playerId: String,
+    ): Pair<GameState, String> {
+        val target = state.scoutingAssignments.firstOrNull { it.playerId == playerId }
+            ?: return state to "المهمة الكشفية غير موجودة"
+        return state.copy(
+            scoutingAssignments = state.scoutingAssignments.filterNot { it.playerId == playerId }
+        ) to "تم إلغاء متابعة ${GameEngine.shortName(target.playerName)}"
     }
 
     fun progressScoutingOnDay(state: GameState): Pair<GameState, List<String>> {
@@ -444,10 +474,11 @@ object TransferEngine {
         val scouted = state.scoutedPlayerIds.toMutableSet()
         val news = mutableListOf<String>()
         val inbox = state.inbox.toMutableList()
+        val scoutPower = effectiveScoutPower(state)
 
         for (a in state.scoutingAssignments) {
             val nextDays = a.daysRemaining - 1
-            val nextPct = min(100, a.progressPct + 25 + state.scoutLevel * 5)
+            val nextPct = min(100, a.progressPct + 24 + scoutPower * 6)
             if (nextDays <= 0 || nextPct >= 100) {
                 knowledge[a.playerId] = 100
                 scouted.add(a.playerId)
@@ -925,7 +956,18 @@ object TransferEngine {
         val cashNeededNow = (if (session.clubTerms.dealType == DealType.LOAN) session.clubTerms.loanFee else session.clubTerms.upfrontFee) +
             (contract.signingBonus + contract.agentFee).roundToInt()
         if (cashNeededNow > state.money) {
-            reasons.add("الميزانية لا تكفي لدفع المقدم + مكافأة التوقيع + عمولة الوكيل ($cashNeededNow م).")
+            reasons.add("الميزانية لا تكفي لدفع المقدم + مكافأة التوقيع + عمولة الوكيل (${ValuationEngine.formatEuroInt(cashNeededNow)}).")
+        }
+        val wageBud = ValuationEngine.effectiveWageBudget(state)
+        val wageUsed = ValuationEngine.squadAnnualWageBill(state.myTeam.players)
+        val annualCost = if (session.clubTerms.dealType == DealType.LOAN) {
+            contract.wage.toDouble() * (session.clubTerms.loanWageSplitPct / 100.0)
+        } else {
+            contract.wage.toDouble()
+        }
+        if (wageBud > 0.0 && wageUsed + annualCost > wageBud * 1.15) {
+            val remWage = (wageBud - wageUsed).coerceAtLeast(0.0)
+            reasons.add("راتب اللاعب يتجاوز ميزانية الرواتب المتاحة حالياً (${ValuationEngine.formatEuro(remWage)} سنوياً).")
         }
 
         if (reasons.isEmpty()) {
@@ -1228,7 +1270,11 @@ object TransferEngine {
             val buyers = teams.filter { it.id != state.myTeam.id && it.id != seller?.id }
             val buyer = buyers.randomOrNull(random)
             if (seller != null && buyer != null) {
-                val p = seller.players.filter { it.age <= 32 }.randomOrNull(random)
+                val p = seller.players.filter { cand ->
+                    cand.age <= 32 && buyer.players.none { bp ->
+                        bp.id == cand.id || bp.name.trim().equals(cand.name.trim(), ignoreCase = true)
+                    }
+                }.randomOrNull(random)
                 if (p != null) {
                     val fee = max(1, (GameEngine.playerPrice(p) * (0.85 + random.nextDouble() * 0.30)).roundToInt())
                     teams = teams.map { t ->
@@ -1263,7 +1309,12 @@ object TransferEngine {
             val sellerWc = worldClubs.filter { it.players.size >= 6 }.randomOrNull(random)
             val buyerWc = worldClubs.filter { it.id != sellerWc?.id && it.reputation >= (sellerWc?.reputation ?: 0) - 10 }.randomOrNull(random)
             if (sellerWc != null && buyerWc != null) {
-                val p = sellerWc.players.filter { !it.isRealPlayer || it.isUnhappy || random.nextDouble() < 0.35 }.randomOrNull(random)
+                val p = sellerWc.players.filter { cand ->
+                    (!cand.isRealPlayer || cand.isUnhappy || random.nextDouble() < 0.35) &&
+                        buyerWc.players.none { bp ->
+                            bp.id == cand.id || bp.name.trim().equals(cand.name.trim(), ignoreCase = true)
+                        }
+                }.randomOrNull(random)
                 if (p != null) {
                     val fee = max(1, (GameEngine.playerPrice(p) * (0.9 + random.nextDouble() * 0.25)).roundToInt())
                     worldClubs = worldClubs.map { wc ->
@@ -1571,8 +1622,54 @@ object TransferEngine {
             money = state.money - loan.buyFee,
             inboundLoans = state.inboundLoans.filterNot { it.player.id == playerId },
             transferHistory = (listOf(rec) + state.transferHistory).take(80),
-            news = (listOf("✍️ تم تفعيل خيار شراء ${loan.player.name} نهائياً (${loan.buyFee}م)!") + state.news).take(15),
-        ) to "تم شراء ${GameEngine.shortName(loan.player.name)} نهائياً (-${loan.buyFee}م)"
+            news = (listOf("✍️ تم تفعيل خيار شراء ${loan.player.name} نهائياً (${ValuationEngine.formatEuroInt(loan.buyFee)})!") + state.news).take(15),
+        ) to "تم شراء ${GameEngine.shortName(loan.player.name)} نهائياً (-${ValuationEngine.formatEuroInt(loan.buyFee)})"
+    }
+
+    fun returnInboundLoan(state: GameState, playerId: String): Pair<GameState, String> {
+        val loan = state.inboundLoans.firstOrNull { it.player.id == playerId }
+            ?: return state to "الإعارة غير موجودة"
+        if (loan.buyOption == LoanBuyOption.MANDATORY) {
+            return state to "لا يمكن إنهاء الإعارة مبكراً لأنها تتضمن بند شراء إلزامي."
+        }
+        val returnedPlayer = loan.player.copy(
+            isLoanedIn = false,
+            parentClubId = "",
+            parentClubName = "",
+        )
+        val updatedTeams = state.teams.map { t ->
+            when {
+                t.id == state.myTeam.id -> t.copy(players = t.players.filterNot { it.id == playerId })
+                t.id.toString() == loan.parentClubId || t.club == loan.parentClubName ->
+                    if (t.players.none { it.id == playerId }) t.copy(players = t.players + returnedPlayer) else t
+                else -> t
+            }
+        }
+        val updatedWorldClubs = state.worldClubs.map { wc ->
+            if (wc.id == loan.parentClubId || wc.name == loan.parentClubName) {
+                if (wc.players.none { it.id == playerId }) wc.copy(players = wc.players + returnedPlayer) else wc
+            } else wc
+        }
+        val rec = TransferRecord(
+            playerName = loan.player.name,
+            fromClub = state.myTeam.club,
+            toClub = loan.parentClubName,
+            fee = 0,
+            wage = 0f,
+            years = 0,
+            isIncoming = false,
+            season = state.season,
+            round = state.round + 1,
+            dealType = DealType.LOAN,
+            clausesSummary = "إنهاء إعارة وإعادة اللاعب",
+        )
+        return state.copy(
+            teams = updatedTeams,
+            worldClubs = updatedWorldClubs,
+            inboundLoans = state.inboundLoans.filterNot { it.player.id == playerId },
+            transferHistory = (listOf(rec) + state.transferHistory).take(80),
+            news = (listOf("↩️ تمت إعادة المعار ${loan.player.name} إلى ناديه ${loan.parentClubName}.") + state.news).take(15),
+        ) to "تمت إعادة ${GameEngine.shortName(loan.player.name)} إلى ${loan.parentClubName}"
     }
 
     fun processSeasonInstallments(state: GameState): Pair<GameState, List<String>> {

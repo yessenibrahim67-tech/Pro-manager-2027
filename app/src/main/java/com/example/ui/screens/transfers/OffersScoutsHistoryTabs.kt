@@ -85,6 +85,7 @@ fun ScoutingAssignmentsTab(
     game: GameState,
     isFetchingLeague: Boolean,
     onFetchWorldLeague: (String) -> Unit,
+    onCancelScouting: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val fetchableLeagues = listOf(
@@ -101,12 +102,23 @@ fun ScoutingAssignmentsTab(
         "por.1" to "الدوري البرتغالي",
         "tur.1" to "الدوري التركي",
     )
+    val scoutPower = com.example.data.engine.TransferEngine.effectiveScoutPower(game)
+    val chiefScoutLvl = com.example.data.engine.SquadDevelopmentEngine.staffLevelFor(game, "الكشاف")
+    val scoutCost = if (scoutPower >= 5) "مجاني" else ValuationEngine.formatEuroInt(1)
 
     Row(modifier = modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         // Active Scouting Assignments
         TacticalCard(containerColor = MidnightPitch.copy(alpha = 0.92f), modifier = Modifier.weight(1.1f).fillMaxHeight()) {
             Column(modifier = Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("🔭 مهام الكشافة النشطة (${game.scoutingAssignments.size})", style = MaterialTheme.typography.titleMedium, color = Color.White)
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("🔭 مهام الكشافة النشطة (${game.scoutingAssignments.size})", style = MaterialTheme.typography.titleMedium, color = Color.White)
+                    StatPill("قوة $scoutPower • تكلفة $scoutCost", BroadcastCyan)
+                }
+                Text(
+                    text = if (chiefScoutLvl > 0) "الكشاف الرئيسي: مستوى $chiefScoutLvl/5 — يسرّع التقارير ويقلل هامش الخطأ." else "منصب الكشاف الرئيسي شاغر — عيّنه من شاشة النادي لرفع دقة الكشف.",
+                    fontSize = 10.sp,
+                    color = if (chiefScoutLvl > 0) PitchEmerald else WarnAmber,
+                )
                 if (game.scoutingAssignments.isEmpty()) {
                     Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -125,8 +137,8 @@ fun ScoutingAssignmentsTab(
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                        Text("${a.playerName} (${a.clubName})", style = MaterialTheme.typography.titleSmall, color = Color.White)
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                        Text("${a.playerName} (${a.clubName})", style = MaterialTheme.typography.titleSmall, color = Color.White, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         Text("باقي ${a.daysRemaining} يوم", fontSize = 11.sp, color = ChampionGold)
                                     }
                                     LinearProgressIndicator(
@@ -135,7 +147,15 @@ fun ScoutingAssignmentsTab(
                                         trackColor = VoidNavy,
                                         modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
                                     )
-                                    Text("${a.leagueName} • التقدم ${a.progressPct}% • دقة التقرير المتوقعة ${a.estimatedAccuracy}%", fontSize = 10.sp, color = TextSecondary)
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                        Text("${a.leagueName} • ${a.progressPct}% • دقة ~${a.estimatedAccuracy}%", fontSize = 10.sp, color = TextSecondary, modifier = Modifier.weight(1f))
+                                        TextButton(
+                                            onClick = { onCancelScouting(a.playerId) },
+                                            modifier = Modifier.height(48.dp).testTag("cancel_scout_${a.playerId}"),
+                                        ) {
+                                            Text("إلغاء", fontSize = 11.sp, color = AlertCrimson)
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -338,6 +358,7 @@ fun IncomingOffersDeepTab(
 fun ContractsAndLoansTab(
     game: GameState,
     onExerciseBuyOption: (String) -> Unit,
+    onReturnInboundLoan: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Row(modifier = modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -364,15 +385,28 @@ fun ContractsAndLoansTab(
                                     Text("من ${loan.parentClubName}", fontSize = 10.sp, color = BroadcastCyan)
                                 }
                                 Text("تحمل راتب ${loan.wageSplitPct}% • حد أدنى للمشاركة ${loan.minMinutesPct}% • باقي ${loan.matchesRemaining} ماتش", fontSize = 10.sp, color = TextSecondary)
-                                if (loan.buyOption != LoanBuyOption.NONE) {
-                                    Button(
-                                        onClick = { onExerciseBuyOption(loan.player.id) },
-                                        enabled = game.money >= loan.buyFee,
-                                        colors = ButtonDefaults.buttonColors(containerColor = ChampionGold, contentColor = VoidNavy),
-                                        shape = RoundedCornerShape(10.dp),
-                                        modifier = Modifier.fillMaxWidth().height(48.dp),
-                                    ) {
-                                        Text("${loan.buyOption.label} الآن (${loan.buyFee}م)", style = MaterialTheme.typography.labelLarge)
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    if (loan.buyOption != LoanBuyOption.NONE) {
+                                        Button(
+                                            onClick = { onExerciseBuyOption(loan.player.id) },
+                                            enabled = game.money >= loan.buyFee,
+                                            colors = ButtonDefaults.buttonColors(containerColor = ChampionGold, contentColor = VoidNavy),
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier.weight(1f).height(48.dp).testTag("exercise_buy_${loan.player.id}"),
+                                        ) {
+                                            Text("${loan.buyOption.label} (${ValuationEngine.formatEuroInt(loan.buyFee)})", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                                        }
+                                    }
+                                    if (loan.buyOption != LoanBuyOption.MANDATORY) {
+                                        OutlinedButton(
+                                            onClick = { onReturnInboundLoan(loan.player.id) },
+                                            border = BorderStroke(1.dp, AlertCrimson.copy(alpha = 0.7f)),
+                                            colors = ButtonDefaults.outlinedButtonColors(contentColor = AlertCrimson),
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier.weight(0.9f).height(48.dp).testTag("return_inbound_loan_${loan.player.id}"),
+                                        ) {
+                                            Text("إنهاء الإعارة", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                                        }
                                     }
                                 }
                             }
@@ -420,7 +454,7 @@ fun ContractsAndLoansTab(
                                     Text("${ins.playerName} • ${ins.counterpartyClub}", style = MaterialTheme.typography.titleSmall, color = Color.White)
                                     Text("${if (ins.isPayable) "قسط مستحق علينا" else "قسط مستحق لنا"} • باقي ${ins.remainingSeasons} موسم", fontSize = 10.sp, color = TextSecondary)
                                 }
-                                StatPill("${ins.amountPerSeason}م/موسم", if (ins.isPayable) AlertCrimson else PitchEmerald)
+                                StatPill("${ValuationEngine.formatEuroInt(ins.amountPerSeason)}/موسم", if (ins.isPayable) AlertCrimson else PitchEmerald)
                             }
                         }
                     }
@@ -430,8 +464,8 @@ fun ContractsAndLoansTab(
                                 Text("${cl.playerName} • ${cl.counterpartyClub}", style = MaterialTheme.typography.titleSmall, color = Color.White)
                                 val notes = buildList {
                                     if (cl.sellOnPct > 0) add("إعادة بيع ${cl.sellOnPct}%")
-                                    if (cl.buyBackFee > 0) add("إعادة شراء ${cl.buyBackFee}م")
-                                    if (cl.addOnAmount > 0 && !cl.addOnPaid) add("مكافآت مشروطة ${cl.addOnAmount}م")
+                                    if (cl.buyBackFee > 0) add("إعادة شراء ${ValuationEngine.formatEuroInt(cl.buyBackFee)}")
+                                    if (cl.addOnAmount > 0 && !cl.addOnPaid) add("مكافآت مشروطة ${ValuationEngine.formatEuroInt(cl.addOnAmount)}")
                                 }.joinToString(" • ")
                                 Text(notes, fontSize = 10.sp, color = BroadcastCyan)
                             }
@@ -521,7 +555,7 @@ fun TransferHistoryDeepTab(
                                     }
                                 }
                             }
-                            StatPill("${tr.fee} م", badgeColor)
+                            StatPill(if (tr.fee > 0) ValuationEngine.formatEuroInt(tr.fee) else "مجاني / إعارة", badgeColor)
                         }
                     }
                 }

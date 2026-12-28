@@ -334,6 +334,11 @@ fun ProManagerApp(vm: GameViewModel = viewModel()) {
                                     onUpdateTactics = vm::updateTactics,
                                     onSavePreset = vm::saveTacticPreset,
                                     onLoadPreset = vm::loadTacticPreset,
+                                    onSwapPlayers = vm::swapPlayers,
+                                    onSetSlotDuty = vm::setSlotDuty,
+                                    onSetWeeklySession = vm::setWeeklyTrainingSession,
+                                    onSetIndividualFocus = vm::setIndividualTrainingFocus,
+                                    onStartPositionTraining = vm::startPlayerPositionTraining,
                                 )
                                 AppScreen.PLAYERS -> PlayersListScreen(
                                     game = activeGame,
@@ -381,6 +386,7 @@ fun ProManagerApp(vm: GameViewModel = viewModel()) {
                                     onLoanSenior = vm::loanOutSeniorPlayer,
                                     onRecallLoan = vm::recallLoanedPlayer,
                                     onOpenPlayerProfile = vm::openPlayerProfile,
+                                    onPlayYouthMatch = vm::runYouthReserveMatchNow,
                                 )
                                 AppScreen.TRANSFERS -> TransfersScreen(
                                     game = activeGame,
@@ -414,6 +420,8 @@ fun ProManagerApp(vm: GameViewModel = viewModel()) {
                                     onSaveFilter = vm::saveCurrentMarketFilter,
                                     onApplySavedFilter = vm::applySavedMarketFilter,
                                     onDeleteSavedFilter = vm::deleteSavedMarketFilter,
+                                    onCancelScouting = vm::cancelScoutingAssignment,
+                                    onReturnInboundLoan = vm::returnInboundLoan,
                                 )
                                 AppScreen.COMPETITIONS -> CompetitionsScreen(
                                     game = activeGame,
@@ -457,6 +465,11 @@ fun ProManagerApp(vm: GameViewModel = viewModel()) {
                                     onRestPlayerInMedical = vm::restPlayerInMedical,
                                     onPostponeCalendarEvent = vm::postponeCalendarEvent,
                                     onScheduleFriendly = vm::scheduleFriendlyMatch,
+                                    onHireStaffCandidate = vm::hireStaffCandidate,
+                                    onFireStaffMember = vm::fireStaffMember,
+                                    onAcceptJobWithInterview = vm::acceptJobWithInterview,
+                                    onUpgradeManagerLicence = vm::upgradeManagerLicence,
+                                    onAcceptNationalJob = vm::acceptNationalJob,
                                 )
                                 AppScreen.STANDINGS -> StandingsScreen(
                                     game = activeGame,
@@ -559,9 +572,13 @@ fun ProManagerApp(vm: GameViewModel = viewModel()) {
             SaveSlotsOverlay(
                 slots = uiState.saveSlots,
                 activeSlotIndex = uiState.activeSlotIndex,
+                activeGame = uiState.game,
                 onLoadSlot = vm::loadCareerSlot,
                 onStartNewInSlot = { slotIdx -> vm.openNewClubPicker(targetSlot = slotIdx) },
                 onDeleteSlot = vm::deleteCareerSlot,
+                onExportJson = vm::exportActiveSaveJson,
+                onImportJson = vm::importSaveFromJson,
+                onRepairDataQuality = vm::repairDataQuality,
                 onDismiss = vm::closeSaveSlots,
             )
         }

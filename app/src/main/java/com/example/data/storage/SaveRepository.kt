@@ -1,7 +1,26 @@
 package com.example.data.storage
 
 import android.content.Context
+import com.example.data.engine.SquadDevelopmentEngine
 import com.example.data.engine.WorldCatalog
+import com.example.data.model.IndividualTrainingFocus
+import com.example.data.model.PlayerPositionTraining
+import com.example.data.model.SquadDevelopmentState
+import com.example.data.model.TrainingSessionType
+import com.example.data.model.YouthMatchResult
+import com.example.data.model.CareerBoardState
+import com.example.data.model.CoachingLicence
+import com.example.data.model.FacilityUpgradeProject
+import com.example.data.model.MonthlyFinanceReport
+import com.example.data.model.TrophyRecord
+import com.example.data.model.HallOfFameEntry
+import com.example.data.model.MonthlyAwardEntry
+import com.example.data.model.PlayerCompStats
+import com.example.data.model.StatsAwardsState
+import com.example.data.model.TeamOfSeasonSlot
+import com.example.data.model.WorldAwardCategory
+import com.example.data.model.WorldAwardCeremonyResult
+import com.example.data.model.WorldAwardNominee
 import com.example.data.model.BoardObjective
 import com.example.data.model.CareerSlotMeta
 import com.example.data.model.CareerStats
@@ -191,6 +210,26 @@ class SaveRepository(private val context: Context) {
 
     fun clearSave() {
         deleteSlot(getActiveSlotIndex())
+    }
+
+    fun exportStateJson(state: GameState): String = encodeGameState(state).toString()
+
+    fun exportSlotJson(slotIndex: Int = getActiveSlotIndex()): String? {
+        val f = slotFile(slotIndex)
+        if (!f.exists() || f.length() == 0L) return null
+        return runCatching { f.readText(Charsets.UTF_8) }.getOrNull()
+    }
+
+    fun importSaveJson(rawJson: String, targetSlotIndex: Int? = null): Result<Pair<Int, GameState>> = runCatching {
+        require(rawJson.isNotBlank()) { "ملف الحفظ فارغ" }
+        val jsonObj = JSONObject(rawJson)
+        val decoded = decodeGameState(jsonObj)
+        require(decoded.teams.isNotEmpty()) { "ملف الحفظ لا يحتوي على فرق صالحة" }
+        val slot = targetSlotIndex?.coerceIn(0, MAX_SLOTS - 1)
+            ?: findFirstEmptySlot()
+            ?: getActiveSlotIndex()
+        saveToSlot(decoded, slot)
+        slot to decoded
     }
 
     private fun ensureLegacyMigration() {
@@ -892,6 +931,187 @@ class SaveRepository(private val context: Context) {
                 put("hist", JSONArray(mc.medicalHistory))
             })
         }
+        s.squadDev?.let { sd ->
+            put("squad_dev", JSONObject().apply {
+                put("plan", JSONArray(sd.weeklyPlan.map { it.name }))
+                put("fam", sd.tacticalFamiliarity.toDouble())
+                put("note", sd.lastTrainingNote)
+                put("load", sd.lastWeeklyLoadScore)
+                put("ifoc", JSONObject().apply {
+                    sd.individualFocuses.forEach { (pid, foc) -> put(pid, foc.name) }
+                })
+                put("pt", JSONArray().apply {
+                    sd.positionTraining.values.forEach { item ->
+                        put(JSONObject().apply {
+                            put("pid", item.playerId)
+                            put("pos", item.targetPosCode)
+                            put("pr", item.progress)
+                        })
+                    }
+                })
+                put("ym", JSONArray().apply {
+                    sd.youthMatches.take(16).forEach { ym ->
+                        put(JSONObject().apply {
+                            put("r", ym.round)
+                            put("opp", ym.opponentName)
+                            put("mg", ym.myGoals)
+                            put("og", ym.oppGoals)
+                            put("ts", ym.topScorer)
+                            put("sum", ym.summary)
+                        })
+                    }
+                })
+            })
+        }
+        s.careerBoard?.let { cb ->
+            put("career_board", JSONObject().apply {
+                put("rep", cb.managerReputation)
+                put("lic", cb.licence.name)
+                put("bw", cb.boardWarnings)
+                put("mbw", cb.maxBoardWarnings)
+                put("fe", cb.fanExpectationLabel)
+                put("mt", cb.merchandiseTotal.toDouble())
+                put("yc", cb.youthCostTotal.toDouble())
+                put("tc", cb.travelCostTotal.toDouble())
+                put("nj", cb.activeNationalJob)
+                put("lmr", cb.lastMonthReportRound)
+                put("pen", JSONArray(cb.penalizedObjectiveIds.toList()))
+                put("ch", JSONArray(cb.careerClubsHistory))
+                put("upg", JSONArray().apply {
+                    cb.activeUpgrades.forEach { u ->
+                        put(JSONObject().apply {
+                            put("fk", u.facilityKey)
+                            put("lb", u.label)
+                            put("tl", u.targetLevel)
+                            put("rt", u.roundsTotal)
+                            put("rr", u.roundsRemaining)
+                            put("cp", u.costPaid)
+                        })
+                    }
+                })
+                put("mrep", JSONArray().apply {
+                    cb.monthlyReports.take(12).forEach { r ->
+                        put(JSONObject().apply {
+                            put("mi", r.monthIndex)
+                            put("s", r.season)
+                            put("inc", r.income.toDouble())
+                            put("exp", r.expenses.toDouble())
+                            put("net", r.net.toDouble())
+                            put("m", r.merchandiseIncome.toDouble())
+                            put("y", r.youthCost.toDouble())
+                            put("t", r.travelCost.toDouble())
+                            put("ffp", r.ffpStatus)
+                            put("sum", r.summary)
+                        })
+                    }
+                })
+                put("tr", JSONArray().apply {
+                    cb.trophies.take(30).forEach { t ->
+                        put(JSONObject().apply {
+                            put("tt", t.title)
+                            put("s", t.season)
+                            put("cn", t.clubName)
+                            put("d", t.detail)
+                        })
+                    }
+                })
+            })
+        }
+        s.statsAwards?.let { sa ->
+            put("stats_awards", JSONObject().apply {
+                put("lmar", sa.lastMonthAwardRound)
+                put("atg", sa.allTimeCareerGoals)
+                put("ata", sa.allTimeCareerAssists)
+                put("atm", sa.allTimeCareerMatches)
+                put("ps", JSONArray().apply {
+                    sa.playerStats.take(150).forEach { p ->
+                        put(JSONObject().apply {
+                            put("id", p.playerId)
+                            put("n", p.playerName)
+                            put("c", p.clubName)
+                            put("pos", p.posCode)
+                            put("im", p.isMine)
+                            put("cmp", p.competition)
+                            put("age", p.age)
+                            put("ap", p.appearances)
+                            put("min", p.minutes)
+                            put("g", p.goals)
+                            put("a", p.assists)
+                            put("ch", p.chancesCreated)
+                            put("cs", p.cleanSheets)
+                            put("sv", p.saves)
+                            put("yc", p.yellowCards)
+                            put("rc", p.redCards)
+                            put("rs", p.ratingSum.toDouble())
+                            put("rcnt", p.ratingCount)
+                        })
+                    }
+                })
+                put("ma", JSONArray().apply {
+                    sa.monthlyAwards.take(40).forEach { m ->
+                        put(JSONObject().apply {
+                            put("mi", m.monthIndex)
+                            put("s", m.season)
+                            put("ln", m.leagueName)
+                            put("at", m.awardTitle)
+                            put("wn", m.winnerName)
+                            put("cn", m.clubName)
+                            put("d", m.detail)
+                        })
+                    }
+                })
+                put("la", JSONArray().apply {
+                    sa.seasonLeagueAwards.forEach { a ->
+                        put(JSONObject().apply {
+                            put("t", a.title); put("w", a.winnerName); put("d", a.detail)
+                        })
+                    }
+                })
+                put("ca", JSONArray().apply {
+                    sa.continentalAwards.forEach { a ->
+                        put(JSONObject().apply {
+                            put("t", a.title); put("w", a.winnerName); put("d", a.detail)
+                        })
+                    }
+                })
+                put("tots", JSONArray().apply {
+                    sa.teamOfTheSeason.forEach { t ->
+                        put(JSONObject().apply {
+                            put("pos", t.posCode); put("n", t.playerName); put("c", t.clubName)
+                            put("r", t.avgRating.toDouble()); put("sl", t.statLine)
+                        })
+                    }
+                })
+                fun encodeWorld(list: List<WorldAwardCeremonyResult>) = JSONArray().apply {
+                    list.forEach { w ->
+                        put(JSONObject().apply {
+                            put("s", w.season); put("cat", w.category.name)
+                            put("wn", w.winnerName); put("cn", w.clubName)
+                            put("ws", w.winnerScore.toDouble()); put("nt", w.note)
+                            put("sl", JSONArray().apply {
+                                w.shortlist.forEach { nm ->
+                                    put(JSONObject().apply {
+                                        put("n", nm.name); put("c", nm.clubName)
+                                        put("sc", nm.score.toDouble()); put("vp", nm.votesPct); put("r", nm.reason)
+                                    })
+                                }
+                            })
+                        })
+                    }
+                }
+                put("wc", encodeWorld(sa.worldCeremonyResults))
+                put("wh", encodeWorld(sa.worldAwardsHistory.take(56)))
+                put("hof", JSONArray().apply {
+                    sa.hallOfFame.take(30).forEach { h ->
+                        put(JSONObject().apply {
+                            put("id", h.id); put("cat", h.category); put("n", h.name)
+                            put("c", h.clubName); put("ach", h.achievement)
+                            put("sc", h.score.toDouble()); put("s", h.season)
+                        })
+                    }
+                })
+            })
+        }
     }
 
     private fun encodeTactics(t: TacticsConfig): JSONObject = JSONObject().apply {
@@ -912,6 +1132,9 @@ class SaveRepository(private val context: Context) {
         put("fk_r", t.freeKickRoutine)
         put("roles", JSONObject().apply {
             t.slotRoles.forEach { (slot, role) -> put(slot.toString(), role) }
+        })
+        put("duties", JSONObject().apply {
+            t.slotDuties.forEach { (slot, duty) -> put(slot.toString(), duty) }
         })
     }
 
@@ -1004,6 +1227,7 @@ class SaveRepository(private val context: Context) {
         put("att", JSONObject().apply {
             p.attributes.forEach { (k, v) -> put(k, v) }
         })
+        put("spos", JSONArray(p.secondaryPosCodes))
     }
 
     private fun decodePlayer(pj: JSONObject, pIdx: Int): Player {
@@ -1085,6 +1309,7 @@ class SaveRepository(private val context: Context) {
                     }
                 }
             },
+            secondaryPosCodes = pj.optJSONArray("spos").toStringList(),
         )
         return WorldCatalog.ensurePlayerStats(rawPlayer)
     }
@@ -1887,6 +2112,278 @@ class SaveRepository(private val context: Context) {
                     }
                 }
             },
+            squadDev = j.optJSONObject("squad_dev")?.let { sd ->
+                val planList = buildList {
+                    sd.optJSONArray("plan")?.let { arr ->
+                        for (i in 0 until arr.length()) {
+                            val name = arr.optString(i, "")
+                            val item = runCatching { TrainingSessionType.valueOf(name) }.getOrNull()
+                            if (item != null) add(item)
+                        }
+                    }
+                }
+                val focuses = LinkedHashMap<String, IndividualTrainingFocus>()
+                sd.optJSONObject("ifoc")?.let { fo ->
+                    val keys = fo.keys()
+                    while (keys.hasNext()) {
+                        val pid = keys.next()
+                        val item = runCatching { IndividualTrainingFocus.valueOf(fo.optString(pid, "")) }.getOrNull()
+                        if (item != null) focuses[pid] = item
+                    }
+                }
+                val posMap = LinkedHashMap<String, PlayerPositionTraining>()
+                sd.optJSONArray("pt")?.let { arr ->
+                    for (i in 0 until arr.length()) {
+                        val o = arr.optJSONObject(i) ?: continue
+                        val pid = o.optString("pid", "")
+                        if (pid.isNotBlank()) {
+                            posMap[pid] = PlayerPositionTraining(
+                                playerId = pid,
+                                targetPosCode = o.optString("pos", "CM"),
+                                progress = o.optInt("pr", 0),
+                            )
+                        }
+                    }
+                }
+                val youthMatches = buildList {
+                    sd.optJSONArray("ym")?.let { arr ->
+                        for (i in 0 until arr.length()) {
+                            val o = arr.optJSONObject(i) ?: continue
+                            add(YouthMatchResult(
+                                round = o.optInt("r", 1),
+                                opponentName = o.optString("opp", "رديف"),
+                                myGoals = o.optInt("mg", 0),
+                                oppGoals = o.optInt("og", 0),
+                                topScorer = o.optString("ts", "—"),
+                                summary = o.optString("sum", ""),
+                            ))
+                        }
+                    }
+                }
+                SquadDevelopmentState(
+                    weeklyPlan = if (planList.size == 7) planList else SquadDevelopmentEngine.defaultWeeklyPlan(),
+                    individualFocuses = focuses,
+                    positionTraining = posMap,
+                    tacticalFamiliarity = sd.optDouble("fam", 68.0).toFloat(),
+                    youthMatches = youthMatches,
+                    lastTrainingNote = sd.optString("note", ""),
+                    lastWeeklyLoadScore = sd.optInt("load", 55),
+                )
+            },
+            careerBoard = j.optJSONObject("career_board")?.let { cb ->
+                val upgrades = buildList {
+                    cb.optJSONArray("upg")?.let { arr ->
+                        for (i in 0 until arr.length()) {
+                            val o = arr.optJSONObject(i) ?: continue
+                            add(
+                                FacilityUpgradeProject(
+                                    facilityKey = o.optString("fk", "stadium"),
+                                    label = o.optString("lb", "تطوير المنشأة"),
+                                    targetLevel = o.optInt("tl", 2),
+                                    roundsTotal = o.optInt("rt", 4),
+                                    roundsRemaining = o.optInt("rr", 1),
+                                    costPaid = o.optInt("cp", 5),
+                                )
+                            )
+                        }
+                    }
+                }
+                val reports = buildList {
+                    cb.optJSONArray("mrep")?.let { arr ->
+                        for (i in 0 until arr.length()) {
+                            val o = arr.optJSONObject(i) ?: continue
+                            add(
+                                MonthlyFinanceReport(
+                                    monthIndex = o.optInt("mi", 1),
+                                    season = o.optInt("s", 1),
+                                    income = o.optDouble("inc", 0.0).toFloat(),
+                                    expenses = o.optDouble("exp", 0.0).toFloat(),
+                                    net = o.optDouble("net", 0.0).toFloat(),
+                                    merchandiseIncome = o.optDouble("m", 0.0).toFloat(),
+                                    youthCost = o.optDouble("y", 0.0).toFloat(),
+                                    travelCost = o.optDouble("t", 0.0).toFloat(),
+                                    ffpStatus = o.optString("ffp", FfpStatus.COMPLIANT.label),
+                                    summary = o.optString("sum", ""),
+                                )
+                            )
+                        }
+                    }
+                }
+                val trophies = buildList {
+                    cb.optJSONArray("tr")?.let { arr ->
+                        for (i in 0 until arr.length()) {
+                            val o = arr.optJSONObject(i) ?: continue
+                            add(
+                                TrophyRecord(
+                                    title = o.optString("tt", "بطولة"),
+                                    season = o.optInt("s", 1),
+                                    clubName = o.optString("cn", ""),
+                                    detail = o.optString("d", ""),
+                                )
+                            )
+                        }
+                    }
+                }
+                CareerBoardState(
+                    managerReputation = cb.optInt("rep", 45),
+                    licence = runCatching { CoachingLicence.valueOf(cb.optString("lic", CoachingLicence.NATIONAL_C.name)) }
+                        .getOrDefault(CoachingLicence.NATIONAL_C),
+                    boardWarnings = cb.optInt("bw", 0),
+                    maxBoardWarnings = cb.optInt("mbw", 3),
+                    fanExpectationLabel = cb.optString("fe", ""),
+                    activeUpgrades = upgrades,
+                    monthlyReports = reports,
+                    trophies = trophies,
+                    merchandiseTotal = cb.optDouble("mt", 0.0).toFloat(),
+                    youthCostTotal = cb.optDouble("yc", 0.0).toFloat(),
+                    travelCostTotal = cb.optDouble("tc", 0.0).toFloat(),
+                    penalizedObjectiveIds = cb.optJSONArray("pen").toStringList().toSet(),
+                    activeNationalJob = cb.optString("nj", ""),
+                    lastMonthReportRound = cb.optInt("lmr", 0),
+                    careerClubsHistory = cb.optJSONArray("ch").toStringList(),
+                )
+            },
+            statsAwards = j.optJSONObject("stats_awards")?.let { sa ->
+                fun decodeWorld(arr: JSONArray?): List<WorldAwardCeremonyResult> = buildList {
+                    arr?.let { a ->
+                        for (i in 0 until a.length()) {
+                            val o = a.optJSONObject(i) ?: continue
+                            val cat = runCatching { WorldAwardCategory.valueOf(o.optString("cat", WorldAwardCategory.BALLON_DOR.name)) }
+                                .getOrDefault(WorldAwardCategory.BALLON_DOR)
+                            val nominees = buildList {
+                                o.optJSONArray("sl")?.let { sArr ->
+                                    for (k in 0 until sArr.length()) {
+                                        val no = sArr.optJSONObject(k) ?: continue
+                                        add(
+                                            WorldAwardNominee(
+                                                name = no.optString("n"),
+                                                clubName = no.optString("c"),
+                                                score = no.optDouble("sc", 0.0).toFloat(),
+                                                votesPct = no.optInt("vp", 0),
+                                                reason = no.optString("r"),
+                                            )
+                                        )
+                                    }
+                                }
+                            }
+                            add(
+                                WorldAwardCeremonyResult(
+                                    season = o.optInt("s", 1),
+                                    category = cat,
+                                    winnerName = o.optString("wn"),
+                                    clubName = o.optString("cn"),
+                                    winnerScore = o.optDouble("ws", 0.0).toFloat(),
+                                    shortlist = nominees,
+                                    note = o.optString("nt"),
+                                )
+                            )
+                        }
+                    }
+                }
+                fun decodeAwards(arr: JSONArray?): List<SeasonAward> = buildList {
+                    arr?.let { a ->
+                        for (i in 0 until a.length()) {
+                            val o = a.optJSONObject(i) ?: continue
+                            add(SeasonAward(o.optString("t"), o.optString("w"), o.optString("d")))
+                        }
+                    }
+                }
+                val pStats = buildList {
+                    sa.optJSONArray("ps")?.let { arr ->
+                        for (i in 0 until arr.length()) {
+                            val o = arr.optJSONObject(i) ?: continue
+                            add(
+                                PlayerCompStats(
+                                    playerId = o.optString("id"),
+                                    playerName = o.optString("n"),
+                                    clubName = o.optString("c"),
+                                    posCode = o.optString("pos", "CM"),
+                                    isMine = o.optBoolean("im", false),
+                                    competition = o.optString("cmp", "الدوري"),
+                                    age = o.optInt("age", 24),
+                                    appearances = o.optInt("ap", 0),
+                                    minutes = o.optInt("min", 0),
+                                    goals = o.optInt("g", 0),
+                                    assists = o.optInt("a", 0),
+                                    chancesCreated = o.optInt("ch", 0),
+                                    cleanSheets = o.optInt("cs", 0),
+                                    saves = o.optInt("sv", 0),
+                                    yellowCards = o.optInt("yc", 0),
+                                    redCards = o.optInt("rc", 0),
+                                    ratingSum = o.optDouble("rs", 0.0).toFloat(),
+                                    ratingCount = o.optInt("rcnt", 0),
+                                )
+                            )
+                        }
+                    }
+                }
+                val monthly = buildList {
+                    sa.optJSONArray("ma")?.let { arr ->
+                        for (i in 0 until arr.length()) {
+                            val o = arr.optJSONObject(i) ?: continue
+                            add(
+                                MonthlyAwardEntry(
+                                    monthIndex = o.optInt("mi", 1),
+                                    season = o.optInt("s", 1),
+                                    leagueName = o.optString("ln"),
+                                    awardTitle = o.optString("at"),
+                                    winnerName = o.optString("wn"),
+                                    clubName = o.optString("cn"),
+                                    detail = o.optString("d"),
+                                )
+                            )
+                        }
+                    }
+                }
+                val tots = buildList {
+                    sa.optJSONArray("tots")?.let { arr ->
+                        for (i in 0 until arr.length()) {
+                            val o = arr.optJSONObject(i) ?: continue
+                            add(
+                                TeamOfSeasonSlot(
+                                    posCode = o.optString("pos", "CM"),
+                                    playerName = o.optString("n"),
+                                    clubName = o.optString("c"),
+                                    avgRating = o.optDouble("r", 6.5).toFloat(),
+                                    statLine = o.optString("sl"),
+                                )
+                            )
+                        }
+                    }
+                }
+                val hof = buildList {
+                    sa.optJSONArray("hof")?.let { arr ->
+                        for (i in 0 until arr.length()) {
+                            val o = arr.optJSONObject(i) ?: continue
+                            add(
+                                HallOfFameEntry(
+                                    id = o.optString("id", "hof_$i"),
+                                    category = o.optString("cat", "لاعب"),
+                                    name = o.optString("n"),
+                                    clubName = o.optString("c"),
+                                    achievement = o.optString("ach"),
+                                    score = o.optDouble("sc", 0.0).toFloat(),
+                                    season = o.optInt("s", 1),
+                                )
+                            )
+                        }
+                    }
+                }
+                StatsAwardsState(
+                    playerStats = pStats,
+                    monthlyAwards = monthly,
+                    lastMonthAwardRound = sa.optInt("lmar", 0),
+                    seasonLeagueAwards = decodeAwards(sa.optJSONArray("la")),
+                    teamOfTheSeason = tots,
+                    continentalAwards = decodeAwards(sa.optJSONArray("ca")),
+                    worldCeremonyResults = decodeWorld(sa.optJSONArray("wc")),
+                    worldAwardsHistory = decodeWorld(sa.optJSONArray("wh")),
+                    hallOfFame = hof,
+                    allTimeCareerGoals = sa.optInt("atg", 0),
+                    allTimeCareerAssists = sa.optInt("ata", 0),
+                    allTimeCareerMatches = sa.optInt("atm", 0),
+                )
+            },
         )
     }
 
@@ -2323,6 +2820,15 @@ class SaveRepository(private val context: Context) {
                 rolesMap[slot] = ro.optString(k, "")
             }
         }
+        val dutiesMap = LinkedHashMap<Int, String>()
+        j.optJSONObject("duties")?.let { dObj ->
+            val keys = dObj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val slot = k.toIntOrNull() ?: continue
+                dutiesMap[slot] = dObj.optString(k, "دعم")
+            }
+        }
         return TacticsConfig(
             mentality = j.optInt("m", 2),
             defStyle = j.optInt("def", 0),
@@ -2335,6 +2841,7 @@ class SaveRepository(private val context: Context) {
             corners = j.optInt("corners", 2),
             freeKicks = j.optInt("free", 2),
             slotRoles = rolesMap,
+            slotDuties = dutiesMap,
             penaltyTakerName = j.optString("pen_taker", ""),
             freeKickTakerName = j.optString("fk_taker", ""),
             cornerTakerName = j.optString("cor_taker", ""),
@@ -2366,6 +2873,7 @@ class SaveRepository(private val context: Context) {
                     put("l", m.level)
                     put("s", m.salary.toDouble())
                     put("b", m.bonusDesc)
+                    put("sp", m.specialty)
                 })
             }
         })
@@ -2438,6 +2946,7 @@ class SaveRepository(private val context: Context) {
                             level = o.optInt("l", 1),
                             salary = o.optDouble("s", 0.2).toFloat(),
                             bonusDesc = o.optString("b"),
+                            specialty = o.optString("sp", ""),
                         )
                     )
                 }

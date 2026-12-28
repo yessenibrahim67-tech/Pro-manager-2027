@@ -174,11 +174,14 @@ fun TwoStageNegotiationDialog(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
+                            val trBud = ValuationEngine.effectiveTransferBudget(game)
+                            val remWage = (ValuationEngine.effectiveWageBudget(game) - ValuationEngine.squadAnnualWageBill(game.myTeam.players)).coerceAtLeast(0.0)
                             Text(
-                                text = "${session.sellerClubName} (${session.sellerReputation}) ⟵ ناديك (${session.buyerReputation}) • ميزانيتك: ${game.money}م",
+                                text = "${session.sellerClubName} (${session.sellerReputation}) ⟵ ناديك (${session.buyerReputation}) • انتقالات: ${ValuationEngine.formatEuro(trBud)} • أجور متاحة: ${ValuationEngine.formatEuro(remWage)}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = ChampionGold,
                                 maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
@@ -205,7 +208,7 @@ fun TwoStageNegotiationDialog(
                     ) {
                         Icon(Icons.Default.LocalFireDepartment, contentDescription = null, tint = AlertCrimson, modifier = Modifier.size(16.dp))
                         Text(
-                            text = "عروض منافسة: " + session.rivalBids.joinToString(" • ") { "${it.clubName} (${it.bidAmount}م)" },
+                            text = "عروض منافسة: " + session.rivalBids.joinToString(" • ") { "${it.clubName} (${ValuationEngine.formatEuroInt(it.bidAmount)})" },
                             fontSize = 11.sp,
                             color = Color.White,
                             maxLines = 1,

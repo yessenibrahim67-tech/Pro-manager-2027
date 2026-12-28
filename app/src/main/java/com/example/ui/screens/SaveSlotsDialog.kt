@@ -49,8 +49,20 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.HealthAndSafety
+import androidx.compose.material.icons.filled.Upload
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.platform.LocalContext
 import com.example.data.engine.CompetitionsEngine
+import com.example.data.engine.DataQualityEngine
 import com.example.data.model.CareerSlotMeta
+import com.example.data.model.GameState
 import com.example.data.storage.SaveRepository
 import com.example.ui.components.ClubCrestOrLogo
 import com.example.ui.components.StatPill
@@ -77,14 +89,48 @@ import com.example.ui.theme.VoidNavy
 fun SaveSlotsOverlay(
     slots: List<CareerSlotMeta>,
     activeSlotIndex: Int,
+    activeGame: GameState? = null,
     onLoadSlot: (Int) -> Unit,
     onStartNewInSlot: (Int) -> Unit,
     onDeleteSlot: (Int) -> Unit,
+    onExportJson: () -> String? = { null },
+    onImportJson: (String) -> Unit = {},
+    onRepairDataQuality: () -> Unit = {},
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
     val slotMap = remember(slots) { slots.associateBy { it.slotIndex } }
     var confirmDeleteSlot by remember { mutableIntStateOf(-1) }
+    var showDataReport by remember { mutableStateOf(false) }
+
+    val exportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri: Uri? ->
+        if (uri != null) {
+            val payload = onExportJson()
+            if (!payload.isNullOrBlank()) {
+                runCatching {
+                    context.contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(payload.toByteArray(Charsets.UTF_8))
+                    }
+                }
+            }
+        }
+    }
+
+    val importLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            val text = runCatching {
+                context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+            }.getOrNull()
+            if (!text.isNullOrBlank()) {
+                onImportJson(text)
+            }
+        }
+    }
 
     Box(
         contentAlignment = Alignment.Center,
@@ -152,6 +198,49 @@ fun SaveSlotsOverlay(
                     }
                 }
 
+                // Export / Import / Data Quality Toolbar
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            val name = "coach26_save_slot_${activeSlotIndex + 1}.json"
+                            exportLauncher.launch(name)
+                        },
+                        enabled = activeGame != null,
+                        border = BorderStroke(1.dp, BroadcastCyan.copy(alpha = 0.7f)),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.weight(1f).height(48.dp).testTag("export_save_button"),
+                    ) {
+                        Icon(Icons.Default.Upload, contentDescription = null, tint = BroadcastCyan, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("تصدير نسخة JSON", fontSize = 11.sp, color = BroadcastCyan, maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = { importLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
+                        border = BorderStroke(1.dp, PitchEmerald.copy(alpha = 0.7f)),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.weight(1f).height(48.dp).testTag("import_save_button"),
+                    ) {
+                        Icon(Icons.Default.Download, contentDescription = null, tint = PitchEmerald, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("استيراد حفظ JSON", fontSize = 11.sp, color = PitchEmerald, maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = { showDataReport = true },
+                        enabled = activeGame != null,
+                        border = BorderStroke(1.dp, ChampionGold.copy(alpha = 0.7f)),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.weight(1f).height(48.dp).testTag("data_quality_report_button"),
+                    ) {
+                        Icon(Icons.Default.HealthAndSafety, contentDescription = null, tint = ChampionGold, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("تقرير جودة البيانات", fontSize = 11.sp, color = ChampionGold, maxLines = 1)
+                    }
+                }
+
                 // 3x3 Grid of 9 slots
                 Column(
                     modifier = Modifier
@@ -190,6 +279,64 @@ fun SaveSlotsOverlay(
                 }
             }
         }
+    }
+
+    if (showDataReport && activeGame != null) {
+        val audit = remember(activeGame.teams, activeGame.worldClubs) {
+            DataQualityEngine.buildAuditSummary(activeGame)
+        }
+        AlertDialog(
+            onDismissRequest = { showDataReport = false },
+            containerColor = CardSurface,
+            title = {
+                Text("تقرير جودة البيانات (2026/27)", style = MaterialTheme.typography.titleMedium, color = ChampionGold)
+            },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(audit.summaryNote, style = MaterialTheme.typography.bodySmall, color = PitchEmerald, fontWeight = FontWeight.Bold)
+                    Text("تاريخ الفحص: ${audit.checkedDate} • الترتيب: مصر ← أفريقيا ← العالم", fontSize = 11.sp, color = TextSecondary)
+                    audit.reports.take(12).forEach { r ->
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = VoidNavy.copy(alpha = 0.78f),
+                            border = BorderStroke(1.dp, if (r.duplicatePlayersCount > 0) AlertCrimson.copy(alpha = 0.6f) else CardStroke),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text("${r.region} • ${r.leagueName}", fontSize = 11.sp, color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    StatPill("${r.clubCount} نادي / ${r.playerCount} لاعب", BroadcastCyan)
+                                }
+                                Text("المصدر: ${r.sourceLabel}", fontSize = 10.sp, color = if (r.isFullyVerified) PitchEmerald else ChampionGold)
+                                if (r.unverifiedItems.isNotEmpty()) {
+                                    Text("غير مُتحقّق: ${r.unverifiedItems.joinToString(" • ")}", fontSize = 10.sp, color = TextSecondary)
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onRepairDataQuality()
+                        showDataReport = false
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = PitchEmerald, contentColor = VoidNavy),
+                    modifier = Modifier.height(48.dp).testTag("repair_data_quality_btn"),
+                ) {
+                    Text("تنظيف المكررات وإصلاح", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDataReport = false }, modifier = Modifier.height(48.dp)) {
+                    Text("إغلاق", color = TextSecondary)
+                }
+            },
+        )
     }
 }
 

@@ -43,6 +43,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.engine.EconomyEngine
+import com.example.data.engine.ValuationEngine
 import com.example.data.model.FfpStatus
 import com.example.data.model.GameState
 import com.example.ui.components.StatPill
@@ -116,7 +117,7 @@ fun EconomyDashboardSection(
                         Column {
                             Text("اللعب المالي النظيف (FFP) واقتصاد الدوري", style = MaterialTheme.typography.titleMedium, color = Color.White)
                             Text(
-                                "${profile.label} • سمعة النادي: $clubRep/99 • بث سنوي ~${String.format("%.1f", profile.tvRightsPerSeason)}م",
+                                "${profile.label} • سمعة النادي: $clubRep/99 • بث سنوي ~${ValuationEngine.formatEuroFloat(profile.tvRightsPerSeason)}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextSecondary,
                             )
@@ -172,7 +173,7 @@ fun EconomyDashboardSection(
                     )
                     Text(
                         text = game.ffpLastNote.ifBlank {
-                            "حد الرواتب المسموح: ${(profile.ffpWageRatioLimit * 100).roundToInt()}% • حد الخسارة: ${String.format("%.0f", profile.ffpNetLossLimit)}م" +
+                            "حد الرواتب المسموح: ${(profile.ffpWageRatioLimit * 100).roundToInt()}% • حد الخسارة: ${ValuationEngine.formatEuroFloat(profile.ffpNetLossLimit)}" +
                                 (if (game.ffpEmbargoRoundsLeft > 0) " • حظر قيد باقي ${game.ffpEmbargoRoundsLeft} جولات" else "")
                         },
                         style = MaterialTheme.typography.bodySmall,
@@ -182,18 +183,24 @@ fun EconomyDashboardSection(
             }
         }
 
-        // Revenue vs Expense Breakdown
+        // Revenue vs Expense Breakdown (including Merchandise, Youth Academy & Travel)
+        val merchTotal = game.careerBoard?.merchandiseTotal ?: 0f
+        val youthTotal = game.careerBoard?.youthCostTotal ?: 0f
+        val travelTotal = game.careerBoard?.travelCostTotal ?: 0f
+        val displayIncome = totals.totalIncome + merchTotal
+        val displayExpense = totals.totalExpense + youthTotal + travelTotal
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TacticalCard(containerColor = CardSurface, modifier = Modifier.weight(1f)) {
                 Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                         Icon(Icons.Default.TrendingUp, contentDescription = null, tint = PitchEmerald, modifier = Modifier.size(16.dp))
-                        Text("الإيرادات (${String.format("%.1f", totals.totalIncome)}م)", style = MaterialTheme.typography.labelLarge, color = PitchEmerald)
+                        Text("الإيرادات (${ValuationEngine.formatEuroFloat(displayIncome)})", style = MaterialTheme.typography.labelLarge, color = PitchEmerald)
                     }
                     EconRow("تذاكر المباريات", totals.ticketIncome, PitchEmerald)
                     EconRow("حقوق البث التلفزيوني", totals.tvIncome, BroadcastCyan)
                     EconRow("عقود الرعاية", totals.sponsorIncome, ChampionGold)
                     EconRow("جوائز البطولات", totals.prizeIncome, PitchEmerald)
+                    EconRow("مبيعات القمصان والمتجر", merchTotal, BroadcastCyan)
                     EconRow("مبيعات اللاعبين", totals.transferSales, ChampionGold)
                 }
             }
@@ -201,13 +208,54 @@ fun EconomyDashboardSection(
                 Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                         Icon(Icons.Default.TrendingDown, contentDescription = null, tint = AlertCrimson, modifier = Modifier.size(16.dp))
-                        Text("المصروفات (${String.format("%.1f", totals.totalExpense)}م)", style = MaterialTheme.typography.labelLarge, color = AlertCrimson)
+                        Text("المصروفات (${ValuationEngine.formatEuroFloat(displayExpense)})", style = MaterialTheme.typography.labelLarge, color = AlertCrimson)
                     }
                     EconRow("رواتب اللاعبين", totals.wageExpense, AlertCrimson)
                     EconRow("الطاقم الفني", totals.staffExpense, WarnAmber)
                     EconRow("صيانة المرافق", totals.facilityExpense, TextSecondary)
+                    EconRow("تكاليف الناشئين", youthTotal, WarnAmber)
+                    EconRow("السفر والتنقل", travelTotal, TextSecondary)
                     EconRow("خدمة الديون", totals.debtExpense, WarnAmber)
                     EconRow("شراء لاعبين + FFP", totals.transferSpend + totals.ffpFines, AlertCrimson)
+                }
+            }
+        }
+
+        // Monthly Financial Reports
+        val monthlyReports = game.careerBoard?.monthlyReports.orEmpty()
+        if (monthlyReports.isNotEmpty()) {
+            TacticalCard(containerColor = MidnightPitch.copy(alpha = 0.92f), modifier = Modifier.testTag("monthly_reports_card")) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Icon(Icons.Default.CalendarMonth, contentDescription = null, tint = BroadcastCyan, modifier = Modifier.size(18.dp))
+                        Text("التقارير المالية الشهرية (${monthlyReports.size})", style = MaterialTheme.typography.titleSmall, color = Color.White)
+                    }
+                    monthlyReports.take(4).forEach { r ->
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = CardSurface,
+                            border = BorderStroke(1.dp, if (r.net >= 0f) PitchEmerald.copy(alpha = 0.4f) else AlertCrimson.copy(alpha = 0.4f)),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Text("الشهر ${r.monthIndex} • موسم ${r.season}", style = MaterialTheme.typography.labelLarge, color = Color.White)
+                                    StatPill(
+                                        "${if (r.net >= 0f) "+" else ""}${ValuationEngine.formatEuroFloat(r.net)}",
+                                        if (r.net >= 0f) PitchEmerald else AlertCrimson,
+                                    )
+                                }
+                                Text(
+                                    "دخل: ${ValuationEngine.formatEuroFloat(r.income)} • مصروف: ${ValuationEngine.formatEuroFloat(r.expenses)} • اللعب النظيف: ${r.ffpStatus}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary,
+                                )
+                                if (r.summary.isNotBlank()) {
+                                    Text(r.summary, fontSize = 11.sp, color = if (r.net >= 0f) PitchEmerald else WarnAmber)
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -231,13 +279,13 @@ fun EconomyDashboardSection(
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = BroadcastCyan),
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier.height(48.dp).testTag("take_loan_5_btn"),
-                        ) { Text("قرض +5م", style = MaterialTheme.typography.labelMedium) }
+                        ) { Text("قرض +${ValuationEngine.formatEuroInt(5)}", style = MaterialTheme.typography.labelMedium) }
                         Button(
                             onClick = { onTakeBankLoan(12, 4) },
                             colors = ButtonDefaults.buttonColors(containerColor = ChampionGold, contentColor = VoidNavy),
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier.height(48.dp).testTag("take_loan_12_btn"),
-                        ) { Text("قرض +12م", style = MaterialTheme.typography.labelMedium) }
+                        ) { Text("قرض +${ValuationEngine.formatEuroInt(12)}", style = MaterialTheme.typography.labelMedium) }
                     }
                 }
                 if (game.debts.isEmpty()) {
@@ -299,7 +347,7 @@ fun EconomyDashboardSection(
                                 Text(item.description, style = MaterialTheme.typography.bodySmall, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             Text(
-                                text = if (item.paid) "مدفوع (+${item.amount}م)" else "جولة ${item.dueRound} (+${item.amount}م)",
+                                text = if (item.paid) "مدفوع (+${ValuationEngine.formatEuroInt(item.amount)})" else "جولة ${item.dueRound} (+${ValuationEngine.formatEuroInt(item.amount)})",
                                 fontFamily = ReadexProFontFamily,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 11.sp,
@@ -349,7 +397,7 @@ fun EconomyDashboardSection(
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text("ج${l.round} • ${l.label}", style = MaterialTheme.typography.bodySmall, color = TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                             Text(
-                                text = "${if (l.amount >= 0) "+" else ""}${String.format("%.2f", l.amount)}م",
+                                text = "${if (l.amount >= 0) "+" else ""}${ValuationEngine.formatEuroFloat(l.amount)}",
                                 fontFamily = ReadexProFontFamily,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 11.sp,
@@ -382,7 +430,7 @@ private fun EconKpi(label: String, value: String, color: Color, modifier: Modifi
 private fun EconRow(label: String, value: Float, color: Color) {
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         Text(label, fontSize = 11.sp, color = TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text("${String.format("%.1f", value)}م", fontFamily = ReadexProFontFamily, fontWeight = FontWeight.Bold, fontSize = 11.sp, color = color)
+        Text(ValuationEngine.formatEuroFloat(value), fontFamily = ReadexProFontFamily, fontWeight = FontWeight.Bold, fontSize = 11.sp, color = color)
     }
 }
 

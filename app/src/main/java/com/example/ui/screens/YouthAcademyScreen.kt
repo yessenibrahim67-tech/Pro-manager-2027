@@ -56,10 +56,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.engine.GameEngine
+import com.example.data.engine.SquadDevelopmentEngine
 import com.example.data.model.GameState
 import com.example.data.model.LoanedPlayer
 import com.example.data.model.Player
 import com.example.data.model.YouthFocus
+import com.example.data.model.YouthMatchResult
 import com.example.data.model.YouthPlayer
 import com.example.ui.components.PlayerAvatar
 import com.example.ui.components.RatingColor
@@ -98,6 +100,7 @@ fun YouthAcademyScreen(
     onLoanSenior: (Int) -> Unit,
     onRecallLoan: (String) -> Unit,
     onOpenPlayerProfile: (Int) -> Unit,
+    onPlayYouthMatch: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val youthSquad = game.youthSquad
@@ -246,6 +249,12 @@ fun YouthAcademyScreen(
                     onClick = { onSelectSubTab(2) },
                     testTag = "youth_tab_seniors",
                 )
+                AcademySubTabButton(
+                    label = "مباريات الرديف (${game.squadDev?.youthMatches?.size ?: 0})",
+                    selected = subTab == 3,
+                    onClick = { onSelectSubTab(3) },
+                    testTag = "youth_tab_matches",
+                )
             }
         }
 
@@ -301,6 +310,7 @@ fun YouthAcademyScreen(
         // Main Content Area
         when (subTab) {
             0 -> YouthSquadTab(
+                game = game,
                 youthSquad = youthSquad,
                 selected = selectedProspect,
                 onSelect = onSelectYouth,
@@ -312,6 +322,11 @@ fun YouthAcademyScreen(
             1 -> LoansTab(
                 loans = loans,
                 onRecall = onRecallLoan,
+                modifier = Modifier.weight(1f),
+            )
+            3 -> YouthMatchesTab(
+                matches = game.squadDev?.youthMatches.orEmpty(),
+                onPlayYouthMatch = onPlayYouthMatch,
                 modifier = Modifier.weight(1f),
             )
             else -> SeniorDevelopmentTab(
@@ -358,6 +373,7 @@ private fun AcademySubTabButton(
 
 @Composable
 private fun YouthSquadTab(
+    game: GameState,
     youthSquad: List<YouthPlayer>,
     selected: YouthPlayer?,
     onSelect: (String) -> Unit,
@@ -449,11 +465,12 @@ private fun YouthSquadTab(
                                             fontSize = 14.sp,
                                             color = RatingColor(yp.player.rating),
                                         )
+                                        val (pLow, pHigh) = SquadDevelopmentEngine.youthPotentialRange(yp, game)
                                         Text(
-                                            text = "↗${yp.player.potential}",
+                                            text = "تقدير $pLow–$pHigh",
                                             fontFamily = ReadexProFontFamily,
                                             fontWeight = FontWeight.Bold,
-                                            fontSize = 11.sp,
+                                            fontSize = 10.sp,
                                             color = PitchEmerald,
                                         )
                                     }
@@ -552,8 +569,9 @@ private fun YouthSquadTab(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
+                        val (selLow, selHigh) = SquadDevelopmentEngine.youthPotentialRange(selected, game)
                         MiniStatTile("القوة الحالية", "${p.rating}", RatingColor(p.rating), Modifier.weight(1f))
-                        MiniStatTile("الإمكانية القصوى", "${p.potential}", PitchEmerald, Modifier.weight(1f))
+                        MiniStatTile("تقدير الكشاف", "$selLow–$selHigh", PitchEmerald, Modifier.weight(1f))
                         MiniStatTile("الدقايق", "${p.minutesPlayed}", BroadcastCyan, Modifier.weight(1f))
                         MiniStatTile("القيمة المتوقعة", "${GameEngine.playerPrice(p)}م", ChampionGold, Modifier.weight(1f))
                     }
@@ -890,4 +908,121 @@ private fun gradeColor(grade: String): Color = when (grade) {
     "B+" -> BroadcastCyan
     "B" -> WarnAmber
     else -> TextSecondary
+}
+
+@Composable
+private fun YouthMatchesTab(
+    matches: List<YouthMatchResult>,
+    onPlayYouthMatch: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        TacticalCard(
+            containerColor = MidnightPitch.copy(alpha = 0.94f),
+            borderColor = PitchEmerald.copy(alpha = 0.4f),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "فريق الرديف والشباب — النتائج والمباريات",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = "تُلعب مباراة رديف تلقائياً مع كل جولة لمنح الناشئين احتكاكاً حقيقياً.",
+                        fontSize = 11.sp,
+                        color = TextSecondary,
+                    )
+                }
+                Button(
+                    onClick = onPlayYouthMatch,
+                    colors = ButtonDefaults.buttonColors(containerColor = PitchEmeraldDeep, contentColor = Color.White),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("play_youth_match_btn"),
+                ) {
+                    Text("مباراة رديف ودية", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
+        if (matches.isEmpty()) {
+            TacticalCard(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("لا توجد مباريات رديف مسجلة بعد", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                        Text("اضغط «مباراة رديف ودية» أو العب الجولة القادمة لتظهر النتائج هنا.", fontSize = 12.sp, color = TextSecondary)
+                    }
+                }
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().weight(1f),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                items(matches, key = { "${it.round}_${it.opponentName}_${it.myGoals}_${it.oppGoals}" }) { m ->
+                    val resColor = when {
+                        m.myGoals > m.oppGoals -> PitchEmerald
+                        m.myGoals == m.oppGoals -> WarnAmber
+                        else -> AlertCrimson
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = CardSurface,
+                        border = BorderStroke(1.dp, resColor.copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = "الجولة ${m.round} • ضد ${m.opponentName}",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = TextPrimary,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Text(m.summary, fontSize = 11.sp, color = TextSecondary)
+                                if (m.topScorer != "—") {
+                                    Text("الهداف: ${m.topScorer}", fontSize = 11.sp, color = BroadcastCyan)
+                                }
+                            }
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(resColor.copy(alpha = 0.16f))
+                                    .border(1.dp, resColor, RoundedCornerShape(10.dp))
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                            ) {
+                                Text(
+                                    text = "${m.myGoals} - ${m.oppGoals}",
+                                    fontFamily = ReadexProFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 16.sp,
+                                    color = resColor,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
