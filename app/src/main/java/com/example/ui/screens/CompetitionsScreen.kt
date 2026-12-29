@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.sp
 import com.example.data.engine.CompetitionsEngine
 import com.example.data.engine.GameEngine
 import com.example.data.engine.LeaguePyramidEngine
+import com.example.data.engine.SeasonCalendarEngine
 import com.example.data.engine.ValuationEngine
 import com.example.ui.screens.competitions.AnimatedDrawOverlayDialog
 import com.example.ui.screens.competitions.DrawsAndRegistrationPane
@@ -104,6 +105,7 @@ fun CompetitionsScreen(
     onRevealAllDraw: () -> Unit = {},
     onCloseDraw: () -> Unit = {},
     onToggleRegistration: (String, String) -> Unit = { _, _ -> },
+    onPostponeCalendarMatch: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val comps = remember(game.competitions, game.season, game.myClubIndex) {
@@ -184,6 +186,13 @@ fun CompetitionsScreen(
                 onClick = { onSelectSubTab(6) },
                 testTag = "comp_tab_draws",
             )
+            CompSubTabChip(
+                label = "تقويم الموسم",
+                icon = Icons.Default.Shield,
+                selected = subTab == 7,
+                onClick = { onSelectSubTab(7) },
+                testTag = "comp_tab_calendar",
+            )
         }
 
         // Content Body
@@ -225,11 +234,15 @@ fun CompetitionsScreen(
                     onPlayContinentalSuperCup = onPlayContinentalSuperCup,
                     onOpenDraw = onOpenDraw,
                 )
-                else -> DrawsAndRegistrationPane(
+                6 -> DrawsAndRegistrationPane(
                     game = game,
                     comps = comps,
                     onOpenDraw = onOpenDraw,
                     onToggleRegistration = onToggleRegistration,
+                )
+                else -> SeasonCalendarPane(
+                    game = game,
+                    onPostponeMatch = onPostponeCalendarMatch,
                 )
             }
         }
@@ -242,6 +255,107 @@ fun CompetitionsScreen(
             onRevealAll = onRevealAllDraw,
             onDismiss = onCloseDraw,
         )
+    }
+}
+
+@Composable
+private fun SeasonCalendarPane(
+    game: GameState,
+    onPostponeMatch: (String) -> Unit,
+) {
+    val ensured = remember(game.season, game.seasonCalendar, game.round) {
+        SeasonCalendarEngine.ensureCalendar(game)
+    }
+    val cal = ensured.seasonCalendar!!
+    val matches = remember(cal) { cal.matches.sortedBy { it.dayOfSeason } }
+    val phase = remember(cal) { SeasonCalendarEngine.currentPhaseLabel(cal) }
+
+    Column(
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        TacticalCard(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "تقويم الموسم ${cal.season} • $phase",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = TextPrimary,
+                )
+                Text(
+                    text = "التاريخ الحالي: ${SeasonCalendarEngine.formatDate(cal.currentDayOfSeason)} • التوقفات الدولية: سبتمبر، أكتوبر، نوفمبر، مارس • عطلة شتوية: أواخر ديسمبر",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = PitchEmerald,
+                )
+                Text(
+                    text = "قاعدة الراحة: يومان كاملان على الأقل بين أي مباراتين رسميتين • التواريخ تقديرية غير مُتحقّق منها لموسم 2026/27",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = ChampionGold,
+                )
+            }
+        }
+
+        LazyColumn(
+            modifier = Modifier.fillMaxWidth().weight(1f).testTag("season_calendar_list"),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            items(matches, key = { it.id }) { m ->
+                val restColor = when {
+                    m.restDaysSincePrevMatch >= 5 -> PitchEmerald
+                    m.restDaysSincePrevMatch >= 2 -> BroadcastCyan
+                    else -> AlertCrimson
+                }
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (m.played) CardSurface.copy(alpha = 0.65f) else MidnightPitch.copy(alpha = 0.92f),
+                    border = BorderStroke(1.dp, if (m.postponed) ChampionGold.copy(alpha = 0.6f) else CardStroke),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "${m.dateLabel} • ${m.title}",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = if (m.played) TextSecondary else TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = "${m.competitionName} — ضد ${m.opponent} (${if (m.isHome) "أرض" else "خارج"})",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                StatPill(text = "راحة: ${m.restDaysSincePrevMatch} أيام", accentColor = restColor)
+                                if (m.postponed) StatPill(text = "مؤجلة", accentColor = ChampionGold)
+                                if (m.played) StatPill(text = "انتهت", accentColor = TextSecondary)
+                            }
+                        }
+                        if (!m.played) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = VoidNavy,
+                                border = BorderStroke(1.dp, ChampionGold.copy(alpha = 0.7f)),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { onPostponeMatch(m.id) }
+                                    .testTag("postpone_match_${m.id}"),
+                            ) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
+                                    Text("تأجيل", style = MaterialTheme.typography.labelSmall, color = ChampionGold, maxLines = 1)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -788,11 +902,12 @@ private fun SuperCupPane(
 private fun ContinentalPane(
     game: GameState,
     comps: CompetitionsState,
-    onPlayContinental: () -> Unit,
+    @Suppress("UNUSED_PARAMETER") onPlayContinental: () -> Unit,
 ) {
     val cont = comps.continental
-    val isFinished = cont.championName.isNotEmpty()
-    val inGroups = cont.stage == "دور المجموعات"
+    val isSwiss = cont.formatType.startsWith("SWISS") && cont.leaguePhaseTable.isNotEmpty()
+    val inGroupOrLeague = cont.stage == "دور المجموعات" || cont.stage == "مرحلة الدوري"
+    val maxMd = if (cont.totalMatchdays > 0) cont.totalMatchdays else 6
 
     Column(
         modifier = Modifier.fillMaxSize(),
@@ -806,47 +921,51 @@ private fun ContinentalPane(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.weight(1f)) {
                     Text(
                         text = cont.tournamentName,
                         style = MaterialTheme.typography.titleLarge,
                         color = TextPrimary,
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         StatPill(
-                            text = if (inGroups) "دور المجموعات • الجولة ${cont.matchday}/6" else cont.stage,
+                            text = if (inGroupOrLeague) "${cont.stage} • الجولة ${cont.matchday}/$maxMd" else cont.stage,
                             accentColor = BroadcastCyan,
+                        )
+                        StatPill("${cont.totalClubs} نادياً", accentColor = PitchEmerald)
+                        StatPill(
+                            text = if (cont.awayGoalsRuleActive) "هدف خارج الأرض: مُفعّل" else "بدون هدف خارج الأرض",
+                            accentColor = ChampionGold,
                         )
                         if (cont.championName.isNotEmpty()) {
                             StatPill("البطل: ${cont.championName}", accentColor = ChampionGold)
                         } else if (cont.eliminated) {
                             StatPill("خارج المنافسة", accentColor = AlertCrimson)
-                        } else {
-                            StatPill("مكافأة البطل: +12م", accentColor = ChampionGold)
                         }
+                    }
+                    if (cont.qualificationNote.isNotBlank()) {
+                        Text(
+                            text = "التأهل: ${cont.qualificationNote}",
+                            fontSize = 11.sp,
+                            color = TextSecondary,
+                        )
                     }
                 }
 
-                if (!isFinished) {
-                    Button(
-                        onClick = onPlayContinental,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = BroadcastCyan,
-                            contentColor = VoidNavy,
-                        ),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .height(48.dp)
-                            .testTag("play_continental_button"),
-                    ) {
-                        Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = if (inGroups) "العب الجولة ${cont.matchday + 1}" else "العب ${cont.stage}",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold,
-                        )
-                    }
+                // Spec Step 3: Removed direct "play tournament now" button — matches run via season schedule.
+                Surface(
+                    color = BroadcastCyan.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, BroadcastCyan.copy(alpha = 0.5f)),
+                    modifier = Modifier.testTag("continental_schedule_badge"),
+                ) {
+                    Text(
+                        text = if (cont.championName.isNotEmpty()) "انتهت البطولة" else "تُلعب عبر جدول الموسم",
+                        color = BroadcastCyan,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                    )
                 }
             }
         }
@@ -857,10 +976,52 @@ private fun ContinentalPane(
                 .weight(1f),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            if (cont.drawRestrictions.isNotEmpty()) {
+                item {
+                    TacticalCard(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Text(
+                                text = "قيود القرعة ونظام البطولة" + if (cont.isUnverifiedList) " • قائمة مدمجة غير مُتحقّق منها لموسم 2026/27" else "",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = ChampionGold,
+                            )
+                            cont.drawRestrictions.forEach { rule ->
+                                Text("• $rule", fontSize = 11.sp, color = TextSecondary)
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (cont.myOpponents.isNotEmpty()) {
+                item {
+                    TacticalCard(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = "منافسو ${game.myTeam.club} (${cont.myOpponents.size})",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = BroadcastCyan,
+                            )
+                            Text(
+                                text = cont.myOpponents.joinToString("  •  "),
+                                fontSize = 11.sp,
+                                color = TextPrimary,
+                            )
+                        }
+                    }
+                }
+            }
+
             if (cont.knockouts.isNotEmpty()) {
                 item {
                     Text(
-                        text = "الأدوار الإقصائية",
+                        text = "الأدوار الإقصائية (ذهاب وإياب • أشواط إضافية وترجيح • دون هدف خارج الأرض)",
                         style = MaterialTheme.typography.titleMedium,
                         color = ChampionGold,
                         modifier = Modifier.padding(horizontal = 4.dp),
@@ -871,31 +1032,112 @@ private fun ContinentalPane(
                 }
             }
 
-            item {
-                Text(
-                    text = "المجموعات (يتأهل الأول والثاني من كل مجموعة)",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = TextPrimary,
-                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
-                )
+            if (isSwiss) {
+                item {
+                    Text(
+                        text = if (cont.totalClubs == 36) {
+                            "جدول مرحلة الدوري (1-8 لدور الـ16 • 9-24 ملحق • 25-36 خروج)"
+                        } else {
+                            "جدول مرحلة الدوري (${cont.totalClubs} نادياً • أول 16 إلى دور الـ16)"
+                        },
+                        style = MaterialTheme.typography.titleMedium,
+                        color = TextPrimary,
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                    )
+                }
+                item {
+                    TacticalCard(modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("#", fontSize = 10.sp, color = TextSecondary, modifier = Modifier.width(24.dp))
+                                Text("النادي", fontSize = 10.sp, color = TextSecondary, modifier = Modifier.weight(1f))
+                                Text("لعب", fontSize = 10.sp, color = TextSecondary, modifier = Modifier.width(28.dp), textAlign = TextAlign.Center)
+                                Text("فارق", fontSize = 10.sp, color = TextSecondary, modifier = Modifier.width(34.dp), textAlign = TextAlign.Center)
+                                Text("نقاط", fontSize = 10.sp, color = ChampionGold, fontWeight = FontWeight.Bold, modifier = Modifier.width(34.dp), textAlign = TextAlign.Center)
+                            }
+                            cont.leaguePhaseTable.forEachIndexed { idx, row ->
+                                val rank = idx + 1
+                                val zoneColor = when {
+                                    cont.totalClubs == 36 && rank <= 8 -> PitchEmerald
+                                    cont.totalClubs == 36 && rank <= 24 -> BroadcastCyan
+                                    cont.totalClubs == 24 && rank <= 16 -> PitchEmerald
+                                    else -> AlertCrimson
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(if (row.isMine) ChampionGold.copy(alpha = 0.14f) else Color.Transparent, RoundedCornerShape(6.dp))
+                                        .padding(vertical = 3.dp, horizontal = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text("$rank", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = zoneColor, modifier = Modifier.width(24.dp))
+                                    Text(
+                                        "${row.clubName}" + if (row.countryCode.isNotBlank()) " (${row.countryCode})" else "",
+                                        fontSize = 11.sp,
+                                        fontWeight = if (row.isMine) FontWeight.Bold else FontWeight.Normal,
+                                        color = if (row.isMine) ChampionGold else TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Text("${row.played}", fontSize = 11.sp, color = TextSecondary, modifier = Modifier.width(28.dp), textAlign = TextAlign.Center)
+                                    Text("${if (row.gd > 0) "+" else ""}${row.gd}", fontSize = 11.sp, color = TextSecondary, modifier = Modifier.width(34.dp), textAlign = TextAlign.Center)
+                                    Text("${row.points}", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = TextPrimary, modifier = Modifier.width(34.dp), textAlign = TextAlign.Center)
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                item {
+                    Text(
+                        text = "المجموعات (${cont.groups.size} مجموعات • يتأهل الأول والثاني من كل مجموعة)",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = TextPrimary,
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                    )
+                }
+                val pairs = cont.groups.chunked(2)
+                itemsIndexed(pairs) { rowIdx, pair ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        pair.forEachIndexed { colIdx, groupRows ->
+                            val gIndex = rowIdx * 2 + colIdx
+                            val labels = listOf("المجموعة أ", "المجموعة ب", "المجموعة ج", "المجموعة د", "المجموعة هـ", "المجموعة و", "المجموعة ز", "المجموعة ح")
+                            ContinentalGroupCard(
+                                groupLabel = labels.getOrElse(gIndex) { "مجموعة ${gIndex + 1}" },
+                                rows = groupRows,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        if (pair.size == 1) Spacer(Modifier.weight(1f))
+                    }
+                }
             }
 
-            // 2x2 grid for landscape
-            val pairs = cont.groups.chunked(2)
-            itemsIndexed(pairs) { rowIdx, pair ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    pair.forEachIndexed { colIdx, groupRows ->
-                        val gIndex = rowIdx * 2 + colIdx
-                        ContinentalGroupCard(
-                            groupLabel = listOf("المجموعة أ", "المجموعة ب", "المجموعة ج", "المجموعة د").getOrElse(gIndex) { "مجموعة ${gIndex + 1}" },
-                            rows = groupRows,
-                            modifier = Modifier.weight(1f),
-                        )
+            if (cont.pots.isNotEmpty()) {
+                item {
+                    Text(
+                        text = "الأوعية المصنفة (${cont.pots.size} أوعية)",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = TextPrimary,
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                    )
+                }
+                items(cont.pots.chunked(2)) { pair ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        pair.forEach { pot ->
+                            TacticalCard(modifier = Modifier.weight(1f)) {
+                                Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text("وعاء ${pot.potNumber} (${pot.clubs.size})", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = BroadcastCyan)
+                                    Text(pot.clubs.joinToString(" • "), fontSize = 10.sp, color = TextSecondary)
+                                }
+                            }
+                        }
+                        if (pair.size == 1) Spacer(Modifier.weight(1f))
                     }
-                    if (pair.size == 1) Spacer(Modifier.weight(1f))
                 }
             }
         }

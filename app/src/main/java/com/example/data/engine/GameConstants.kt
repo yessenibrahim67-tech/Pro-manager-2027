@@ -93,22 +93,22 @@ object GameConstants {
         "بيحب الماتشات الكبيرة",
     )
 
-    // Exact Godot PLACES normalized to 0..1 pitch space (x: 36..734, y: 264..715 -> converted to clean symmetric 0..1)
+    // Normalized to true physical pitch space (x: 0 = left flank, 1 = right flank; y: 0 = opponent goal, 1 = own goal)
     val FORMATIONS = listOf(
         FormationDef(
             name = "4-3-3",
             spots = listOf(
                 PitchSpot(0.50f, 0.88f), // GK
-                PitchSpot(0.14f, 0.67f), // RB
-                PitchSpot(0.37f, 0.70f), // CB
-                PitchSpot(0.63f, 0.70f), // CB
-                PitchSpot(0.86f, 0.67f), // LB
-                PitchSpot(0.24f, 0.44f), // CM
-                PitchSpot(0.50f, 0.48f), // DM/CM
-                PitchSpot(0.76f, 0.44f), // CM
-                PitchSpot(0.19f, 0.18f), // RW
+                PitchSpot(0.86f, 0.67f), // RB (right flank)
+                PitchSpot(0.63f, 0.70f), // CB (right-center)
+                PitchSpot(0.37f, 0.70f), // CB (left-center)
+                PitchSpot(0.14f, 0.67f), // LB (left flank)
+                PitchSpot(0.76f, 0.44f), // CM (right)
+                PitchSpot(0.50f, 0.48f), // DM
+                PitchSpot(0.24f, 0.44f), // CM (left)
+                PitchSpot(0.81f, 0.18f), // RW (right wing)
                 PitchSpot(0.50f, 0.12f), // ST
-                PitchSpot(0.81f, 0.18f), // LW
+                PitchSpot(0.19f, 0.18f), // LW (left wing)
             ),
             scoredFactor = 1.0,
             concededFactor = 1.0,
@@ -118,16 +118,16 @@ object GameConstants {
             name = "4-4-2",
             spots = listOf(
                 PitchSpot(0.50f, 0.88f), // GK
-                PitchSpot(0.14f, 0.67f), // RB
-                PitchSpot(0.37f, 0.70f), // CB
+                PitchSpot(0.86f, 0.67f), // RB (right flank)
                 PitchSpot(0.63f, 0.70f), // CB
-                PitchSpot(0.86f, 0.67f), // LB
-                PitchSpot(0.35f, 0.44f), // CM
-                PitchSpot(0.65f, 0.44f), // CM
-                PitchSpot(0.85f, 0.36f), // LM
-                PitchSpot(0.15f, 0.36f), // RM
-                PitchSpot(0.36f, 0.14f), // ST
-                PitchSpot(0.64f, 0.14f), // ST
+                PitchSpot(0.37f, 0.70f), // CB
+                PitchSpot(0.14f, 0.67f), // LB (left flank)
+                PitchSpot(0.65f, 0.44f), // CM (right)
+                PitchSpot(0.35f, 0.44f), // CM (left)
+                PitchSpot(0.15f, 0.36f), // LM (left flank)
+                PitchSpot(0.85f, 0.36f), // RM (right flank)
+                PitchSpot(0.64f, 0.14f), // ST (right)
+                PitchSpot(0.36f, 0.14f), // ST (left)
             ),
             scoredFactor = 0.95,
             concededFactor = 0.90,
@@ -137,16 +137,16 @@ object GameConstants {
             name = "3-5-2",
             spots = listOf(
                 PitchSpot(0.50f, 0.88f), // GK
-                PitchSpot(0.24f, 0.69f), // CB
-                PitchSpot(0.50f, 0.72f), // CB
-                PitchSpot(0.76f, 0.69f), // CB
-                PitchSpot(0.86f, 0.43f), // LWB
-                PitchSpot(0.31f, 0.46f), // CM
+                PitchSpot(0.76f, 0.69f), // CB (right)
+                PitchSpot(0.50f, 0.72f), // CB (center)
+                PitchSpot(0.24f, 0.69f), // CB (left)
+                PitchSpot(0.14f, 0.43f), // LWB (left flank)
+                PitchSpot(0.69f, 0.46f), // CM (right)
                 PitchSpot(0.50f, 0.50f), // DM
-                PitchSpot(0.69f, 0.46f), // CM
-                PitchSpot(0.14f, 0.43f), // RWB
-                PitchSpot(0.36f, 0.14f), // ST
-                PitchSpot(0.64f, 0.14f), // ST
+                PitchSpot(0.31f, 0.46f), // CM (left)
+                PitchSpot(0.86f, 0.43f), // RWB (right flank)
+                PitchSpot(0.64f, 0.14f), // ST (right)
+                PitchSpot(0.36f, 0.14f), // ST (left)
             ),
             scoredFactor = 1.10,
             concededFactor = 1.08,
@@ -203,10 +203,14 @@ object GameConstants {
     )
 
     val INJURIES = listOf(
-        InjuryDef("شد عضلي", 1, 2),
+        InjuryDef("شد عضلي بسيط", 1, 2),
+        InjuryDef("إجهاد بالعضلة الضامة", 1, 3),
+        InjuryDef("ارتجاج خفيف (بروتوكول أمان)", 1, 2),
         InjuryDef("التواء في الكاحل", 2, 4),
-        InjuryDef("تمزق في العضلة الخلفية", 4, 7),
-        InjuryDef("قطع في الرباط الصليبي", 20, 28),
+        InjuryDef("شد في عضلة السمانة", 2, 4),
+        InjuryDef("تمزق في العضلة الخلفية", 3, 6),
+        InjuryDef("التواء في أربطة الركبة", 6, 11),
+        InjuryDef("قطع في الرباط الصليبي", 18, 26),
     )
 
     val HALFTIME_TALK_MULTIPLIERS = listOf(

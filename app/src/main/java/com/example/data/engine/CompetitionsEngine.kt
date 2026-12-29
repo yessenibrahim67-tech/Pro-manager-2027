@@ -140,26 +140,24 @@ object CompetitionsEngine {
         val superOpp = state.teams.filter { it.club != myClub }
             .maxByOrNull { GameEngine.strength(it, state) }?.club ?: "البطل السابق"
 
-        // Continental 4x4 groups
-        val partnerPool = continentalPartners(state.leagueSlug).filter { it != myClub }.shuffled(random).toMutableList()
-        val extraLeague = state.teams.filter { it.club != myClub }.map { it.club }.shuffled(random)
-        val fillPool = (partnerPool + extraLeague).distinct().toMutableList()
-        while (fillPool.size < 15) fillPool.add("بطل قاري ${fillPool.size + 1}")
-
-        val myGroupIdx = 0
-        val groups = (0 until 4).map { g ->
-            val members = if (g == myGroupIdx) {
-                listOf(myClub) + fillPool.take(3)
-            } else {
-                val start = 3 + (g - 1) * 3
-                fillPool.subList(start.coerceAtMost(fillPool.lastIndex), (start + 4).coerceAtMost(fillPool.size))
-            }
-            val safeMembers = members.toMutableList()
-            while (safeMembers.size < 4) safeMembers.add("منافس قاري ${g}_${safeMembers.size}")
-            safeMembers.map { name ->
-                ContinentalGroupRow(clubName = name, isMine = name == myClub)
-            }
+        // Continental tournament with authentic continent-specific format & qualification note
+        val prevSeason = state.season - 1
+        val prevPos = state.history.lastOrNull()?.position ?: 1
+        val wonPrevCup = trophies.any { it.contains("كأس") && it.contains("م$prevSeason") }
+        val (qualTierRaw, qualLabel) = if (state.season <= 1) {
+            1 to "تأهل مبدئي (موسم افتتاحي)"
+        } else {
+            CalendarAndDrawsEngine.resolveQualificationFromFinish(
+                state.leagueSlug, if (prevPos > 0) prevPos else 1, wonPrevCup, existingTier
+            )
         }
+        val qualTier = if (qualTierRaw in 1..3) qualTierRaw else 1
+        val continentalState = ContinentalFormatEngine.buildContinentalState(
+            state = state,
+            qualificationTier = qualTier,
+            qualificationNote = qualLabel,
+            random = random,
+        )
 
         val (nationName, fifaRank) = inferredNation(state.leagueSlug)
         val calledUp = state.myTeam.players.sortedByDescending { it.rating }.take(4).map { it.name }
@@ -175,13 +173,7 @@ object CompetitionsEngine {
                 homeName = myClub,
                 awayName = superOpp,
             ),
-            continental = ContinentalState(
-                tournamentName = continentalName(state.leagueSlug),
-                stage = "دور المجموعات",
-                matchday = 0,
-                groups = groups,
-                myGroupIndex = myGroupIdx,
-            ),
+            continental = continentalState,
             nationalTeam = NationalTeamState(
                 nationName = nationName,
                 fifaRank = fifaRank,
@@ -194,7 +186,7 @@ object CompetitionsEngine {
             playoffOpponent = playoffOpponent,
             trophies = trophies,
             leagueCup = CalendarAndDrawsEngine.buildLeagueCup(state, random),
-            continentalFormat = CalendarAndDrawsEngine.continentalCompetitionName(state.leagueSlug, 1).second,
+            continentalFormat = continentalState.tournamentName,
             clubWorldCup = CalendarAndDrawsEngine.buildClubWorldCup(state),
         )
     }
@@ -356,6 +348,10 @@ object CompetitionsEngine {
     }
 
     fun playContinentalRound(state: GameState, random: Random = Random.Default): Pair<GameState, String> {
+        return ContinentalFormatEngine.advanceRound(state, random)
+    }
+
+    internal fun playContinentalGroupRoundInternal(state: GameState, random: Random = Random.Default): Pair<GameState, String> {
         val ensured = ensureInitial(state, random)
         val comps = ensured.competitions!!
         val cont = comps.continental
@@ -373,13 +369,15 @@ object CompetitionsEngine {
                     else -> listOf(0 to 3, 1 to 2)
                 }
                 for ((i, j) in pairIndices) {
-                    val h = rows[i]
-                    val a = rows[j]
-                    val (hg, ag) = simScore(h.isMine, a.isMine, ensured, random)
-                    rows[i] = updateRow(h, hg, ag)
-                    rows[j] = updateRow(a, ag, hg)
-                    if (h.isMine || a.isMine) {
-                        myMsg = "🌍 ${cont.tournamentName} ج$md: ${h.clubName} $hg-$ag ${a.clubName}"
+                    if (i < rows.size && j < rows.size) {
+                        val h = rows[i]
+                        val a = rows[j]
+                        val (hg, ag) = simScore(h.isMine, a.isMine, ensured, random)
+                        rows[i] = updateRow(h, hg, ag)
+                        rows[j] = updateRow(a, ag, hg)
+                        if (h.isMine || a.isMine) {
+                            myMsg = "🌍 ${cont.tournamentName} ج$md: ${h.clubName} $hg-$ag ${a.clubName}"
+                        }
                     }
                 }
                 rows.sortedWith(compareByDescending<ContinentalGroupRow> { it.points }.thenByDescending { it.gd }.thenByDescending { it.gf })
@@ -387,25 +385,29 @@ object CompetitionsEngine {
 
             return if (md >= 6) {
                 val qualifiers = updatedGroups.map { listOf(it[0].clubName, it[1].clubName) }
-                val qf = listOf(
-                    CupFixture("co_qf_0", qualifiers[0][0], qualifiers[1][1], roundName = "ربع النهائي", isMyMatch = qualifiers[0][0] == myClub || qualifiers[1][1] == myClub),
-                    CupFixture("co_qf_1", qualifiers[1][0], qualifiers[0][1], roundName = "ربع النهائي", isMyMatch = qualifiers[1][0] == myClub || qualifiers[0][1] == myClub),
-                    CupFixture("co_qf_2", qualifiers[2][0], qualifiers[3][1], roundName = "ربع النهائي", isMyMatch = qualifiers[2][0] == myClub || qualifiers[3][1] == myClub),
-                    CupFixture("co_qf_3", qualifiers[3][0], qualifiers[2][1], roundName = "ربع النهائي", isMyMatch = qualifiers[3][0] == myClub || qualifiers[2][1] == myClub),
-                )
+                val isR16 = updatedGroups.size >= 8
+                val nextStage = if (isR16) "دور الـ16" else "ربع النهائي"
+                val knockoutFixtures = buildList {
+                    for (g in 0 until updatedGroups.size step 2) {
+                        if (g + 1 < updatedGroups.size) {
+                            add(CupFixture("co_ko_${g}_a", qualifiers[g][0], qualifiers[g + 1][1], roundName = nextStage, isMyMatch = qualifiers[g][0] == myClub || qualifiers[g + 1][1] == myClub, legInfo = "ذهاب وإياب (دون هدف خارج الأرض)"))
+                            add(CupFixture("co_ko_${g}_b", qualifiers[g + 1][0], qualifiers[g][1], roundName = nextStage, isMyMatch = qualifiers[g + 1][0] == myClub || qualifiers[g][1] == myClub, legInfo = "ذهاب وإياب (دون هدف خارج الأرض)"))
+                        }
+                    }
+                }
                 val myQualified = qualifiers.flatten().contains(myClub)
                 val cScale = EconomyEngine.profileForLeague(ensured.leagueSlug, comps.leagueTier).revenueScale.coerceIn(0.6f, 2.5f)
                 val qPrize = ((if (myQualified) 3f else 1f) * cScale).toInt().coerceAtLeast(1)
-                val msg = if (myQualified) "🎉 تأهلت لربع نهائي ${cont.tournamentName}! (+${qPrize}م)" else "انتهى دور المجموعات — لم يتأهل ${myClub} لربع النهائي"
+                val msg = if (myQualified) "🎉 تأهلت إلى $nextStage من ${cont.tournamentName}! (+${qPrize}م)" else "انتهى دور المجموعات — لم يتأهل ${myClub}"
                 ensured.copy(
                     money = ensured.money + qPrize,
                     news = (listOf(msg) + ensured.news).take(15),
                     competitions = comps.copy(
                         continental = cont.copy(
-                            stage = "ربع النهائي",
+                            stage = nextStage,
                             matchday = 6,
                             groups = updatedGroups,
-                            knockouts = qf,
+                            knockouts = knockoutFixtures,
                             eliminated = !myQualified,
                         )
                     ),

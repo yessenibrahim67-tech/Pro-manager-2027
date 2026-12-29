@@ -7,7 +7,10 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -136,11 +139,10 @@ fun StandingsScreen(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        // Header + Sub-tabs
-        Row(
+        // Header + Sub-tabs (scrollable horizontally on phones)
+        Column(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Column(
                 modifier = Modifier
@@ -154,17 +156,22 @@ fun StandingsScreen(
                         1 -> "هدافين الدوري"
                         else -> "الإحصائيات والجوائز العالمية"
                     },
-                    style = MaterialTheme.typography.headlineMedium,
+                    style = MaterialTheme.typography.titleLarge,
                     color = TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     text = "${game.leagueName} ‹  •  الموسم ${game.season}  •  الجولة ${game.round}/${game.totalRounds}",
                     style = MaterialTheme.typography.bodySmall,
                     color = PitchEmerald,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
 
             Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -257,129 +264,206 @@ private fun LeagueTableView(
     onOpenClubProfile: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    var expandedTeamId by remember { mutableStateOf<Int?>(null) }
     TacticalCard(
         containerColor = MidnightPitch.copy(alpha = 0.88f),
         modifier = modifier.fillMaxWidth(),
     ) {
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            // Sticky Sortable Header
-            stickyHeader {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(PitchEmeraldDeep)
-                        .padding(horizontal = 10.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    TableCell("#", Modifier.width(36.dp), Color.White, FontWeight.Bold)
-                    Spacer(modifier = Modifier.width(34.dp))
-                    SortableHeaderCell("الفريق", StandingsSortCol.NAME, sortCol, sortAsc, onToggleSort, Modifier.weight(1f), TextAlign.Start)
-                    SortableHeaderCell("لعب", StandingsSortCol.PLAYED, sortCol, sortAsc, onToggleSort, Modifier.width(48.dp))
-                    SortableHeaderCell("ف", StandingsSortCol.WINS, sortCol, sortAsc, onToggleSort, Modifier.width(40.dp))
-                    SortableHeaderCell("ت", StandingsSortCol.DRAWS, sortCol, sortAsc, onToggleSort, Modifier.width(40.dp))
-                    SortableHeaderCell("خ", StandingsSortCol.LOSSES, sortCol, sortAsc, onToggleSort, Modifier.width(40.dp))
-                    SortableHeaderCell("له", StandingsSortCol.GF, sortCol, sortAsc, onToggleSort, Modifier.width(44.dp))
-                    SortableHeaderCell("عليه", StandingsSortCol.GA, sortCol, sortAsc, onToggleSort, Modifier.width(48.dp))
-                    SortableHeaderCell("فرق", StandingsSortCol.DIFF, sortCol, sortAsc, onToggleSort, Modifier.width(50.dp))
-                    SortableHeaderCell("نقاط", StandingsSortCol.POINTS, sortCol, sortAsc, onToggleSort, Modifier.width(58.dp), defaultColor = ChampionGold)
-                }
-            }
-
-            itemsIndexed(rows, key = { _, t -> t.id }) { _, team ->
-                val actualRank = rankMap[team.id] ?: 1
-                val isMine = team.id == myTeamId
-                val zoneColor = when {
-                    actualRank == 1 -> ChampionGold
-                    actualRank <= 4 -> BroadcastCyan
-                    actualRank > totalCount - 3 -> AlertCrimson
-                    else -> TextSecondary
-                }
-                val rowBg = when {
-                    isMine -> PitchEmeraldDark
-                    actualRank % 2 == 0 -> CardSurface.copy(alpha = 0.78f)
-                    else -> CardSurfaceAlt.copy(alpha = 0.78f)
-                }
-                val diff = team.goalDiff
-                val diffColor = when {
-                    diff > 0 -> PitchEmerald
-                    diff < 0 -> AlertCrimson
-                    else -> TextSecondary
-                }
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 2.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(rowBg)
-                        .border(
-                            width = if (isMine) 1.5.dp else 0.dp,
-                            color = if (isMine) PitchEmerald else Color.Transparent,
-                            shape = RoundedCornerShape(10.dp),
-                        )
-                        .clickable { onOpenClubProfile("l:${team.id}") }
-                        .padding(horizontal = 8.dp, vertical = 10.dp)
-                        .testTag("standing_row_${team.id}"),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .width(36.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(VoidNavy.copy(alpha = 0.8f))
-                            .padding(vertical = 3.dp),
-                    ) {
-                        Text(
-                            text = "$actualRank",
-                            fontFamily = ReadexProFontFamily,
-                            fontWeight = FontWeight.Bold,
-                            color = zoneColor,
-                            fontSize = 13.sp,
-                        )
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val isCompact = maxWidth < 600.dp
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                // Sticky Sortable Header
+                stickyHeader {
+                    if (isCompact) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(PitchEmeraldDeep)
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            TableCell("#", Modifier.width(30.dp), Color.White, FontWeight.Bold)
+                            SortableHeaderCell("الفريق", StandingsSortCol.NAME, sortCol, sortAsc, onToggleSort, Modifier.weight(1f), TextAlign.Start)
+                            SortableHeaderCell("ل", StandingsSortCol.PLAYED, sortCol, sortAsc, onToggleSort, Modifier.width(34.dp))
+                            SortableHeaderCell("فرق", StandingsSortCol.DIFF, sortCol, sortAsc, onToggleSort, Modifier.width(42.dp))
+                            SortableHeaderCell("ن", StandingsSortCol.POINTS, sortCol, sortAsc, onToggleSort, Modifier.width(42.dp), defaultColor = ChampionGold)
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(PitchEmeraldDeep)
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            TableCell("#", Modifier.width(36.dp), Color.White, FontWeight.Bold)
+                            Spacer(modifier = Modifier.width(34.dp))
+                            SortableHeaderCell("الفريق", StandingsSortCol.NAME, sortCol, sortAsc, onToggleSort, Modifier.weight(1f), TextAlign.Start)
+                            SortableHeaderCell("لعب", StandingsSortCol.PLAYED, sortCol, sortAsc, onToggleSort, Modifier.width(48.dp))
+                            SortableHeaderCell("ف", StandingsSortCol.WINS, sortCol, sortAsc, onToggleSort, Modifier.width(40.dp))
+                            SortableHeaderCell("ت", StandingsSortCol.DRAWS, sortCol, sortAsc, onToggleSort, Modifier.width(40.dp))
+                            SortableHeaderCell("خ", StandingsSortCol.LOSSES, sortCol, sortAsc, onToggleSort, Modifier.width(40.dp))
+                            SortableHeaderCell("له", StandingsSortCol.GF, sortCol, sortAsc, onToggleSort, Modifier.width(44.dp))
+                            SortableHeaderCell("عليه", StandingsSortCol.GA, sortCol, sortAsc, onToggleSort, Modifier.width(48.dp))
+                            SortableHeaderCell("فرق", StandingsSortCol.DIFF, sortCol, sortAsc, onToggleSort, Modifier.width(50.dp))
+                            SortableHeaderCell("نقاط", StandingsSortCol.POINTS, sortCol, sortAsc, onToggleSort, Modifier.width(58.dp), defaultColor = ChampionGold)
+                        }
                     }
-                    Spacer(modifier = Modifier.width(6.dp))
-                    ClubCrestOrLogo(
-                        clubIndex = team.id,
-                        clubColorHex = team.colorHex,
-                        clubName = team.club,
-                        logoUrl = team.logoUrl,
-                        size = 28.dp,
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = team.club,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = if (isMine) PitchEmerald else TextPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    TableCell("${team.played}", Modifier.width(48.dp), TextSecondary)
-                    TableCell("${team.wins}", Modifier.width(40.dp), TextPrimary)
-                    TableCell("${team.draws}", Modifier.width(40.dp), TextSecondary)
-                    TableCell("${team.losses}", Modifier.width(40.dp), TextSecondary)
-                    TableCell("${team.goalsFor}", Modifier.width(44.dp), TextSecondary)
-                    TableCell("${team.goalsAgainst}", Modifier.width(48.dp), TextSecondary)
-                    TableCell(if (diff > 0) "+$diff" else "$diff", Modifier.width(50.dp), diffColor, FontWeight.SemiBold)
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .width(58.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(VoidNavy.copy(alpha = 0.85f))
-                            .padding(vertical = 3.dp),
-                    ) {
-                        Text(
-                            text = "${team.points}",
-                            fontFamily = ReadexProFontFamily,
-                            fontWeight = FontWeight.Bold,
-                            color = ChampionGold,
-                            fontSize = 15.sp,
-                        )
+                }
+
+                itemsIndexed(rows, key = { _, t -> t.id }) { _, team ->
+                    val actualRank = rankMap[team.id] ?: 1
+                    val isMine = team.id == myTeamId
+                    val isExpanded = expandedTeamId == team.id
+                    val zoneColor = when {
+                        actualRank == 1 -> ChampionGold
+                        actualRank <= 4 -> BroadcastCyan
+                        actualRank > totalCount - 3 -> AlertCrimson
+                        else -> TextSecondary
+                    }
+                    val rowBg = when {
+                        isMine -> PitchEmeraldDark
+                        actualRank % 2 == 0 -> CardSurface.copy(alpha = 0.78f)
+                        else -> CardSurfaceAlt.copy(alpha = 0.78f)
+                    }
+                    val diff = team.goalDiff
+                    val diffColor = when {
+                        diff > 0 -> PitchEmerald
+                        diff < 0 -> AlertCrimson
+                        else -> TextSecondary
+                    }
+
+                    if (isCompact) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(rowBg)
+                                .border(if (isMine) 1.5.dp else 0.dp, if (isMine) PitchEmerald else Color.Transparent, RoundedCornerShape(10.dp))
+                                .clickable { expandedTeamId = if (isExpanded) null else team.id }
+                                .padding(horizontal = 8.dp, vertical = 10.dp)
+                                .testTag("standing_row_${team.id}"),
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                                Text("$actualRank", fontFamily = ReadexProFontFamily, fontWeight = FontWeight.Bold, color = zoneColor, fontSize = 13.sp, modifier = Modifier.width(26.dp), textAlign = TextAlign.Center)
+                                ClubCrestOrLogo(team.id, team.colorHex, team.club, team.logoUrl, size = 24.dp)
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(team.club, style = MaterialTheme.typography.titleSmall, color = if (isMine) PitchEmerald else TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                TableCell("${team.played}", Modifier.width(34.dp), TextSecondary)
+                                TableCell(if (diff > 0) "+$diff" else "$diff", Modifier.width(42.dp), diffColor, FontWeight.SemiBold)
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.width(42.dp).clip(RoundedCornerShape(8.dp)).background(VoidNavy.copy(alpha = 0.85f)).padding(vertical = 3.dp),
+                                ) {
+                                    Text("${team.points}", fontFamily = ReadexProFontFamily, fontWeight = FontWeight.Bold, color = ChampionGold, fontSize = 14.sp)
+                                }
+                            }
+                            if (isExpanded) {
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = "ف ${team.wins} • ت ${team.draws} • خ ${team.losses} • له ${team.goalsFor} • عليه ${team.goalsAgainst}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = TextSecondary,
+                                    )
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = VoidNavy,
+                                        border = BorderStroke(1.dp, BroadcastCyan.copy(alpha = 0.6f)),
+                                        modifier = Modifier
+                                            .height(48.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable { onOpenClubProfile("l:${team.id}") },
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
+                                            Text("ملف النادي", style = MaterialTheme.typography.labelSmall, color = BroadcastCyan)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp, vertical = 2.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(rowBg)
+                                .border(
+                                    width = if (isMine) 1.5.dp else 0.dp,
+                                    color = if (isMine) PitchEmerald else Color.Transparent,
+                                    shape = RoundedCornerShape(10.dp),
+                                )
+                                .clickable { onOpenClubProfile("l:${team.id}") }
+                                .padding(horizontal = 8.dp, vertical = 10.dp)
+                                .testTag("standing_row_${team.id}"),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .width(36.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(VoidNavy.copy(alpha = 0.8f))
+                                    .padding(vertical = 3.dp),
+                            ) {
+                                Text(
+                                    text = "$actualRank",
+                                    fontFamily = ReadexProFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    color = zoneColor,
+                                    fontSize = 13.sp,
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(6.dp))
+                            ClubCrestOrLogo(
+                                clubIndex = team.id,
+                                clubColorHex = team.colorHex,
+                                clubName = team.club,
+                                logoUrl = team.logoUrl,
+                                size = 28.dp,
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = team.club,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = if (isMine) PitchEmerald else TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TableCell("${team.played}", Modifier.width(48.dp), TextSecondary)
+                            TableCell("${team.wins}", Modifier.width(40.dp), TextPrimary)
+                            TableCell("${team.draws}", Modifier.width(40.dp), TextSecondary)
+                            TableCell("${team.losses}", Modifier.width(40.dp), TextSecondary)
+                            TableCell("${team.goalsFor}", Modifier.width(44.dp), TextSecondary)
+                            TableCell("${team.goalsAgainst}", Modifier.width(48.dp), TextSecondary)
+                            TableCell(if (diff > 0) "+$diff" else "$diff", Modifier.width(50.dp), diffColor, FontWeight.SemiBold)
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .width(58.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(VoidNavy.copy(alpha = 0.85f))
+                                    .padding(vertical = 3.dp),
+                            ) {
+                                Text(
+                                    text = "${team.points}",
+                                    fontFamily = ReadexProFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    color = ChampionGold,
+                                    fontSize = 15.sp,
+                                )
+                            }
+                        }
                     }
                 }
             }

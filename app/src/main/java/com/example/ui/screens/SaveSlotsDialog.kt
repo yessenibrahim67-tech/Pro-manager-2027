@@ -6,7 +6,10 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -96,6 +99,7 @@ fun SaveSlotsOverlay(
     onExportJson: () -> String? = { null },
     onImportJson: (String) -> Unit = {},
     onRepairDataQuality: () -> Unit = {},
+    onSyncLiveLeague: () -> Unit = {},
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -198,9 +202,11 @@ fun SaveSlotsOverlay(
                     }
                 }
 
-                // Export / Import / Data Quality Toolbar
+                // Export / Import / Data Quality Toolbar (scrollable horizontally on phones)
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -212,7 +218,7 @@ fun SaveSlotsOverlay(
                         enabled = activeGame != null,
                         border = BorderStroke(1.dp, BroadcastCyan.copy(alpha = 0.7f)),
                         shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.weight(1f).height(48.dp).testTag("export_save_button"),
+                        modifier = Modifier.height(48.dp).testTag("export_save_button"),
                     ) {
                         Icon(Icons.Default.Upload, contentDescription = null, tint = BroadcastCyan, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
@@ -222,7 +228,7 @@ fun SaveSlotsOverlay(
                         onClick = { importLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
                         border = BorderStroke(1.dp, PitchEmerald.copy(alpha = 0.7f)),
                         shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.weight(1f).height(48.dp).testTag("import_save_button"),
+                        modifier = Modifier.height(48.dp).testTag("import_save_button"),
                     ) {
                         Icon(Icons.Default.Download, contentDescription = null, tint = PitchEmerald, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
@@ -233,7 +239,7 @@ fun SaveSlotsOverlay(
                         enabled = activeGame != null,
                         border = BorderStroke(1.dp, ChampionGold.copy(alpha = 0.7f)),
                         shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.weight(1f).height(48.dp).testTag("data_quality_report_button"),
+                        modifier = Modifier.height(48.dp).testTag("data_quality_report_button"),
                     ) {
                         Icon(Icons.Default.HealthAndSafety, contentDescription = null, tint = ChampionGold, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
@@ -241,21 +247,21 @@ fun SaveSlotsOverlay(
                     }
                 }
 
-                // 3x3 Grid of 9 slots
-                Column(
+                // Responsive slots: 1 column on phones (< 600.dp), 3x3 grid on tablets
+                BoxWithConstraints(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(1f)
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                        .weight(1f),
                 ) {
-                    for (row in 0 until 3) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            for (col in 0 until 3) {
-                                val slotIdx = row * 3 + col
+                    val isPhone = maxWidth < 600.dp
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        if (isPhone) {
+                            for (slotIdx in 0 until 9) {
                                 val meta = slotMap[slotIdx]
                                 val isActive = slotIdx == activeSlotIndex && meta != null
                                 SaveSlotTile(
@@ -271,8 +277,36 @@ fun SaveSlotsOverlay(
                                         onDeleteSlot(slotIdx)
                                         confirmDeleteSlot = -1
                                     },
-                                    modifier = Modifier.weight(1f),
+                                    modifier = Modifier.fillMaxWidth(),
                                 )
+                            }
+                        } else {
+                            for (row in 0 until 3) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    for (col in 0 until 3) {
+                                        val slotIdx = row * 3 + col
+                                        val meta = slotMap[slotIdx]
+                                        val isActive = slotIdx == activeSlotIndex && meta != null
+                                        SaveSlotTile(
+                                            slotIndex = slotIdx,
+                                            meta = meta,
+                                            isActive = isActive,
+                                            confirmingDelete = confirmDeleteSlot == slotIdx,
+                                            onLoad = { onLoadSlot(slotIdx) },
+                                            onStartNew = { onStartNewInSlot(slotIdx) },
+                                            onRequestDelete = { confirmDeleteSlot = slotIdx },
+                                            onCancelDelete = { confirmDeleteSlot = -1 },
+                                            onConfirmDelete = {
+                                                onDeleteSlot(slotIdx)
+                                                confirmDeleteSlot = -1
+                                            },
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -285,20 +319,72 @@ fun SaveSlotsOverlay(
         val audit = remember(activeGame.teams, activeGame.worldClubs) {
             DataQualityEngine.buildAuditSummary(activeGame)
         }
+        val activeSquadReport = remember(activeGame.teams, activeGame.worldClubs, activeGame.squadAuditReports) {
+            activeGame.squadAuditReports.firstOrNull { it.leagueSlug == activeGame.leagueSlug.ifBlank { "egy.1" } }
+                ?: com.example.data.engine.SquadAuditEngine.buildLeagueReport(
+                    state = activeGame,
+                    sourceLabel = if (activeGame.isRealCareer) "مصدر حي جزئي" else "قاعدة مدمجة تقديرية (غير مُتحقّق لموسم 2026/27)",
+                    isLiveVerified = false,
+                )
+        }
         AlertDialog(
             onDismissRequest = { showDataReport = false },
             containerColor = CardSurface,
             title = {
-                Text("تقرير جودة البيانات (2026/27)", style = MaterialTheme.typography.titleMedium, color = ChampionGold)
+                Text("تقرير القوائم وجودة البيانات (2026/27)", style = MaterialTheme.typography.titleMedium, color = ChampionGold)
             },
             text = {
                 Column(
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    modifier = Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(audit.summaryNote, style = MaterialTheme.typography.bodySmall, color = PitchEmerald, fontWeight = FontWeight.Bold)
-                    Text("تاريخ الفحص: ${audit.checkedDate} • الترتيب: مصر ← أفريقيا ← العالم", fontSize = 11.sp, color = TextSecondary)
-                    audit.reports.take(12).forEach { r ->
+                    Text("تاريخ الفحص: ${activeSquadReport.dateChecked} • الترتيب: مصر ← أفريقيا ← العالم", fontSize = 11.sp, color = TextSecondary)
+
+                    // Highlighted Step 2 Before/After Card for active league
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = VoidNavy.copy(alpha = 0.9f),
+                        border = BorderStroke(1.2.dp, if (activeSquadReport.isLiveVerified) PitchEmerald else ChampionGold.copy(alpha = 0.7f)),
+                        modifier = Modifier.fillMaxWidth().testTag("squad_comparison_report_card"),
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(
+                                "مقارنة ${activeSquadReport.leagueName} (قبل: ${activeSquadReport.playersBefore} ← بعد: ${activeSquadReport.playersAfter})",
+                                fontSize = 11.sp,
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                "أضيف: ${activeSquadReport.addedCount} • غادر: ${activeSquadReport.removedCount} • إعارات نشطة/عائدة: ${activeSquadReport.loansActiveCount}/${activeSquadReport.loansReturnedCount}",
+                                fontSize = 10.sp,
+                                color = BroadcastCyan,
+                            )
+                            Text(
+                                "رديف وشباب: ${activeSquadReport.reserveYouthCount} • تعارض قمصان مُصلَح: ${activeSquadReport.shirtConflictsFixed} • مخالفات أجانب/قائمة: ${activeSquadReport.foreignLimitIssues}/${activeSquadReport.squadLimitIssues}",
+                                fontSize = 10.sp,
+                                color = TextPrimary,
+                            )
+                            Text("المصدر: ${activeSquadReport.sourceLabel}", fontSize = 10.sp, color = if (activeSquadReport.isLiveVerified) PitchEmerald else ChampionGold)
+                            if (activeSquadReport.unverifiedItems.isNotEmpty()) {
+                                Text("غير مُتحقّق: ${activeSquadReport.unverifiedItems.joinToString(" • ")}", fontSize = 10.sp, color = TextSecondary)
+                            }
+                        }
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            onSyncLiveLeague()
+                            showDataReport = false
+                        },
+                        border = BorderStroke(1.dp, BroadcastCyan),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("sync_live_league_btn"),
+                    ) {
+                        Text("مقارنة وتحديث الدوري من المصدر الحي", color = BroadcastCyan, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                    }
+
+                    audit.reports.take(10).forEach { r ->
                         Surface(
                             shape = RoundedCornerShape(10.dp),
                             color = VoidNavy.copy(alpha = 0.78f),
@@ -328,7 +414,7 @@ fun SaveSlotsOverlay(
                     colors = ButtonDefaults.buttonColors(containerColor = PitchEmerald, contentColor = VoidNavy),
                     modifier = Modifier.height(48.dp).testTag("repair_data_quality_btn"),
                 ) {
-                    Text("تنظيف المكررات وإصلاح", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    Text("إصلاح القوائم والقمصان", fontWeight = FontWeight.Bold, fontSize = 12.sp)
                 }
             },
             dismissButton = {

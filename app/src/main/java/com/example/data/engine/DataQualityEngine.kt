@@ -137,45 +137,15 @@ object DataQualityEngine {
     }
 
     /**
-     * Removes duplicate players inside clubs (keeping the higher-rated entry),
-     * ensures unique player IDs across the league, and repairs tiny squads below 11.
+     * Enforces one club per player globally across active league, world clubs & youth academy,
+     * ensures unique shirt numbers (1..99), returns expired loans safely, and saves a before/after report.
      */
     fun deduplicateAndRepair(state: GameState): Pair<GameState, String> {
-        val usedIds = mutableSetOf<String>()
-        var removedCount = 0
-        var fixedIdsCount = 0
-
-        val cleanedTeams = state.teams.map { team ->
-            val byName = LinkedHashMap<String, com.example.data.model.Player>()
-            team.players.forEach { p ->
-                val normName = p.name.trim().lowercase()
-                val existing = byName[normName]
-                if (existing == null) {
-                    byName[normName] = p
-                } else {
-                    removedCount++
-                    if (p.rating > existing.rating) byName[normName] = p
-                }
-            }
-            val uniqueIdPlayers = byName.values.mapIndexed { idx, p ->
-                if (usedIds.add(p.id)) {
-                    p
-                } else {
-                    fixedIdsCount++
-                    val newId = "${team.id}_${idx}_${p.posCode}_${p.age}_${usedIds.size}"
-                    usedIds.add(newId)
-                    p.copy(id = newId)
-                }
-            }
-            team.copy(players = uniqueIdPlayers)
-        }
-
-        val repairedTeams = EconomyEngine.validateAndRepairSquads(cleanedTeams, state.leagueSlug)
-        val repaired = state.copy(teams = repairedTeams)
-        val msg = if (removedCount == 0 && fixedIdsCount == 0) {
-            "الفحص مكتمل: لا توجد لاعبين مكررين أو معرّفات متعارضة في الدوري."
+        val (repaired, report) = SquadAuditEngine.repairAndAuditActiveLeague(state)
+        val msg = if (report.duplicatesResolvedCount == 0 && report.shirtConflictsFixed == 0 && report.loansReturnedCount == 0) {
+            "الفحص مكتمل (${report.playersBefore} ← ${report.playersAfter}): نادٍ واحد لكل لاعب وأرقام القمصان سليمة."
         } else {
-            "تم تنظيف قاعدة البيانات: إزالة $removedCount مكرر وإصلاح $fixedIdsCount معرّف."
+            "تم إصلاح القوائم (${report.playersBefore} ← ${report.playersAfter}): إزالة ${report.duplicatesResolvedCount} مكرر، تصحيح ${report.shirtConflictsFixed} رقم قميص، وإرجاع ${report.loansReturnedCount} معار."
         }
         return repaired to msg
     }

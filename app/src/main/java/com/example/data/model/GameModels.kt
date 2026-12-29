@@ -67,6 +67,12 @@ data class Player(
     val positionFamiliarityMap: Map<String, Int> = emptyMap(),
     val positionVerifiedByUser: Boolean = false,
     val positionReportNote: String = "",
+    // Realism Step 5: Separate condition (short term), accumulated fatigue (long term), sharpness & load controls
+    val condition: Int = fitness, // 0..100 short-term readiness
+    val accumulatedFatigue: Int = 0, // 0..100 long-term fatigue across congested matches
+    val matchSharpness: Int = 78, // 0..100 match rhythm
+    val trainingIntensity: Int = 2, // 0=راحة, 1=خفيف, 2=متوازن, 3=مكثف
+    val personalRestDaysLeft: Int = 0,
 )
 
 data class Team(
@@ -287,15 +293,58 @@ data class ContinentalGroupRow(
     val gd: Int get() = gf - ga
 }
 
+data class ContinentalLeagueRow(
+    val clubName: String,
+    val countryCode: String = "",
+    val pot: Int = 1,
+    val played: Int = 0,
+    val wins: Int = 0,
+    val draws: Int = 0,
+    val losses: Int = 0,
+    val gf: Int = 0,
+    val ga: Int = 0,
+    val points: Int = 0,
+    val isMine: Boolean = false,
+) {
+    val gd: Int get() = gf - ga
+}
+
+data class ContinentalPhaseFixture(
+    val id: String,
+    val matchday: Int,
+    val homeClub: String,
+    val awayClub: String,
+    val isMyMatch: Boolean = false,
+    val homeGoals: Int = 0,
+    val awayGoals: Int = 0,
+    val played: Boolean = false,
+)
+
 data class ContinentalState(
     val tournamentName: String = "دوري أبطال أفريقيا",
     val stage: String = "دور المجموعات",
-    val matchday: Int = 0, // 0..6 for groups
+    val matchday: Int = 0, // 0..6 for groups, 0..8 for Swiss league phase
     val groups: List<List<ContinentalGroupRow>> = emptyList(),
     val knockouts: List<CupFixture> = emptyList(),
     val myGroupIndex: Int = 0,
     val championName: String = "",
     val eliminated: Boolean = false,
+    // Realism Step 3 fields (backward-compatible defaults for old saves)
+    val formatType: String = "GROUPS_16", // "SWISS_36", "SWISS_36_CONF", "SWISS_24", "GROUPS_16", "GROUPS_32"
+    val continentCode: String = "AFRICA",
+    val tierCode: Int = 1,
+    val totalClubs: Int = 16,
+    val totalMatchdays: Int = 6,
+    val potCount: Int = 4,
+    val awayGoalsRuleActive: Boolean = false,
+    val twoLegFinal: Boolean = false,
+    val qualificationNote: String = "",
+    val drawRestrictions: List<String> = emptyList(),
+    val pots: List<CompetitionDrawPot> = emptyList(),
+    val leaguePhaseTable: List<ContinentalLeagueRow> = emptyList(),
+    val leaguePhaseFixtures: List<ContinentalPhaseFixture> = emptyList(),
+    val myOpponents: List<String> = emptyList(),
+    val isUnverifiedList: Boolean = true,
 )
 
 data class DomesticCupState(
@@ -719,6 +768,10 @@ data class GameState(
     val careerBoard: CareerBoardState? = null,
     // Phase 8: Per-player/competition stats, monthly/season/world awards, TOTS & hall of fame
     val statsAwards: StatsAwardsState? = null,
+    // Realism Step 2: Persisted per-league squad comparison/audit reports (before/after, source, date, unverified)
+    val squadAuditReports: List<LeagueSquadComparisonReport> = emptyList(),
+    // Realism Step 4: Realistic day-by-day season calendar with breaks, windows & >= 2 rest days
+    val seasonCalendar: SeasonCalendarState? = null,
 ) {
     val myTeam: Team get() = teams[myClubIndex.coerceIn(teams.indices)]
     val totalRounds: Int get() = (teams.size - 1) * 2

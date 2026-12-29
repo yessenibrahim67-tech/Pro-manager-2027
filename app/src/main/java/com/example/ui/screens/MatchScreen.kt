@@ -13,6 +13,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -125,6 +126,7 @@ fun MatchScreen(
     onToggleLiveTimeWasting: () -> Unit = {},
     onPreMatchTalk: (Int) -> Unit = {},
     onAnswerPrePress: (questionId: String, answerId: String) -> Unit = { _, _ -> },
+    game: com.example.data.model.GameState? = null,
     modifier: Modifier = Modifier,
 ) {
     Box(modifier = modifier.fillMaxSize()) {
@@ -137,6 +139,7 @@ fun MatchScreen(
         when (session.phase) {
             MatchPhase.PREVIEW -> MatchPreviewView(
                 session = session,
+                game = game,
                 onKickoff = onKickoff,
                 onOpenSquad = onOpenSquad,
                 onBack = onFinishHome,
@@ -185,6 +188,7 @@ fun MatchScreen(
 @Composable
 private fun MatchPreviewView(
     session: LiveMatchSession,
+    game: com.example.data.model.GameState?,
     onKickoff: () -> Unit,
     onOpenSquad: () -> Unit,
     onBack: () -> Unit,
@@ -326,6 +330,75 @@ private fun MatchPreviewView(
 
         // Phase 4: Weather, pitch, referee, crowd, derby & opponent report
         com.example.ui.screens.match.PreMatchAtmosphereStrip(session = session)
+        if (game != null) {
+            val reportItems = remember(game, session.atmosphere.pitch) {
+                com.example.data.engine.MedicalCentreEngine.buildPreMatchMedicalReport(game, session.atmosphere.pitch)
+            }
+            if (reportItems.isNotEmpty()) {
+                TacticalCard(
+                    borderColor = AlertCrimson.copy(alpha = 0.65f),
+                    modifier = Modifier.fillMaxWidth().testTag("pre_match_medical_report"),
+                ) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                "التقرير الطبي قبل المباراة (${reportItems.size})",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = WarnAmber,
+                            )
+                            Text(
+                                "إشراك لاعب مشكوك فيه قرارك",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary,
+                            )
+                        }
+                        reportItems.forEach { item ->
+                            val badgeColor = when {
+                                item.isUnavailable -> AlertCrimson
+                                item.riskPct >= 55 -> WarnAmber
+                                else -> BroadcastCyan
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(VoidNavy.copy(alpha = 0.65f))
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        "${item.playerName} (${item.posCode})",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        item.advice,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = TextSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                StatPill(
+                                    text = if (item.isUnavailable) item.statusLabel else "${item.statusLabel} ${item.riskPct}%",
+                                    accentColor = badgeColor,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
         com.example.ui.screens.match.PreMatchPrepPanels(
             session = session,
             onPreMatchTalk = onPreMatchTalk,
@@ -380,6 +453,7 @@ private fun LiveBroadcastMatchView(
 ) {
     var consoleTab by remember { mutableIntStateOf(0) }
     var showSubDialog by remember { mutableStateOf(false) }
+    var phoneMatchView by remember { mutableIntStateOf(0) } // 0=الملعب, 1=التحكم والتعليق
 
     Column(
         modifier = Modifier
@@ -484,94 +558,162 @@ private fun LiveBroadcastMatchView(
             }
         }
 
-        // 2. Main Split Broadcast Stage: 2D Pitch + Shouts  |  Dugout Command Console
-        Row(
+        // 2. Adaptive Broadcast Stage: On phones (< 720.dp) toggle Pitch vs Console so controls never cover the pitch.
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            // Pitch Stage Column
-            Column(
-                modifier = Modifier
-                    .weight(1.38f)
-                    .fillMaxHeight(),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                LivePitchStage(
-                    session = session,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                )
-                // Highlight mode chips + Replay button
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    com.example.data.model.HighlightMode.entries.forEach { mode ->
-                        val active = session.highlightMode == mode
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = if (active) BroadcastCyan.copy(alpha = 0.22f) else VoidNavy.copy(alpha = 0.72f),
-                            border = BorderStroke(1.dp, if (active) BroadcastCyan else CardStroke),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable { onSetHighlightMode(mode) }
-                                .testTag("highlight_mode_${mode.name.lowercase()}"),
-                        ) {
-                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 4.dp)) {
-                                Text(mode.label, fontSize = 9.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Normal, color = if (active) BroadcastCyan else TextSecondary, maxLines = 1)
+            val isPhone = maxWidth < 720.dp
+            if (isPhone) {
+                Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("الملعب" to 0, "التكتيك والتعليق" to 1).forEach { (lbl, idx) ->
+                            val active = phoneMatchView == idx
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (active) PitchEmeraldDeep else MidnightPitch,
+                                border = BorderStroke(1.dp, if (active) PitchEmerald else CardStroke),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { phoneMatchView = idx }
+                                    .testTag("phone_match_tab_$idx"),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(lbl, style = MaterialTheme.typography.labelMedium, color = if (active) Color.White else TextSecondary, maxLines = 1)
+                                }
                             }
                         }
                     }
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = if (session.lastReplayHighlight != null && !session.isReplaying) ChampionGold.copy(alpha = 0.2f) else VoidNavy.copy(alpha = 0.45f),
-                        border = BorderStroke(1.dp, if (session.lastReplayHighlight != null) ChampionGold else CardStroke),
-                        modifier = Modifier
-                            .height(48.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable(enabled = session.lastReplayHighlight != null && !session.isReplaying, onClick = onReplayLastHighlight)
-                            .testTag("replay_last_highlight_button"),
-                    ) {
-                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
-                            Text("⏪ إعادة", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = if (session.lastReplayHighlight != null) ChampionGold else TextSecondary, maxLines = 1)
+                    if (phoneMatchView == 0) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            LivePitchStage(
+                                session = session,
+                                modifier = Modifier.fillMaxWidth().weight(1f),
+                            )
+                            MomentumWaveBar(
+                                timeline = session.momentumTimeline,
+                                homeColor = Color(session.homeColorHex),
+                                awayColor = Color(session.awayColorHex),
+                            )
+                            TouchlineShoutsBar(
+                                session = session,
+                                onShout = onTouchlineShout,
+                            )
                         }
+                    } else {
+                        MatchDugoutConsole(
+                            session = session,
+                            selectedTab = consoleTab,
+                            onSelectTab = { consoleTab = it },
+                            onOpenSubDialog = {
+                                onPauseLoop()
+                                showSubDialog = true
+                            },
+                            onChangeFormation = onChangeLiveFormation,
+                            onChangeMentality = onChangeLiveMentality,
+                            onChangePressing = onChangeLivePressing,
+                            onIndividualTalk = onIndividualTalk,
+                            onChangeTempo = onChangeLiveTempo,
+                            onChangeWidth = onChangeLiveWidth,
+                            onToggleTimeWasting = onToggleLiveTimeWasting,
+                            modifier = Modifier.fillMaxWidth().weight(1f),
+                        )
                     }
                 }
-                MomentumWaveBar(
-                    timeline = session.momentumTimeline,
-                    homeColor = Color(session.homeColorHex),
-                    awayColor = Color(session.awayColorHex),
-                )
-                TouchlineShoutsBar(
-                    session = session,
-                    onShout = onTouchlineShout,
-                )
-            }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxSize(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    // Pitch Stage Column
+                    Column(
+                        modifier = Modifier
+                            .weight(1.38f)
+                            .fillMaxHeight(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        LivePitchStage(
+                            session = session,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f),
+                        )
+                        // Highlight mode chips + Replay button
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            com.example.data.model.HighlightMode.entries.forEach { mode ->
+                                val active = session.highlightMode == mode
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = if (active) BroadcastCyan.copy(alpha = 0.22f) else VoidNavy.copy(alpha = 0.72f),
+                                    border = BorderStroke(1.dp, if (active) BroadcastCyan else CardStroke),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { onSetHighlightMode(mode) }
+                                        .testTag("highlight_mode_${mode.name.lowercase()}"),
+                                ) {
+                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 4.dp)) {
+                                        Text(mode.label, fontSize = 9.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Normal, color = if (active) BroadcastCyan else TextSecondary, maxLines = 1)
+                                    }
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (session.lastReplayHighlight != null && !session.isReplaying) ChampionGold.copy(alpha = 0.2f) else VoidNavy.copy(alpha = 0.45f),
+                                border = BorderStroke(1.dp, if (session.lastReplayHighlight != null) ChampionGold else CardStroke),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable(enabled = session.lastReplayHighlight != null && !session.isReplaying, onClick = onReplayLastHighlight)
+                                    .testTag("replay_last_highlight_button"),
+                            ) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
+                                    Text("⏪ إعادة", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = if (session.lastReplayHighlight != null) ChampionGold else TextSecondary, maxLines = 1)
+                                }
+                            }
+                        }
+                        MomentumWaveBar(
+                            timeline = session.momentumTimeline,
+                            homeColor = Color(session.homeColorHex),
+                            awayColor = Color(session.awayColorHex),
+                        )
+                        TouchlineShoutsBar(
+                            session = session,
+                            onShout = onTouchlineShout,
+                        )
+                    }
 
-            // Dugout Console (Tabbed: Commentary / Players & Talks / Tactics & Subs / Stats)
-            MatchDugoutConsole(
-                session = session,
-                selectedTab = consoleTab,
-                onSelectTab = { consoleTab = it },
-                onOpenSubDialog = {
-                    onPauseLoop()
-                    showSubDialog = true
-                },
-                onChangeFormation = onChangeLiveFormation,
-                onChangeMentality = onChangeLiveMentality,
-                onChangePressing = onChangeLivePressing,
-                onIndividualTalk = onIndividualTalk,
-                onChangeTempo = onChangeLiveTempo,
-                onChangeWidth = onChangeLiveWidth,
-                onToggleTimeWasting = onToggleLiveTimeWasting,
-                modifier = Modifier.width(316.dp),
-            )
+                    // Dugout Console (Tabbed: Commentary / Players & Talks / Tactics & Subs / Stats)
+                    MatchDugoutConsole(
+                        session = session,
+                        selectedTab = consoleTab,
+                        onSelectTab = { consoleTab = it },
+                        onOpenSubDialog = {
+                            onPauseLoop()
+                            showSubDialog = true
+                        },
+                        onChangeFormation = onChangeLiveFormation,
+                        onChangeMentality = onChangeLiveMentality,
+                        onChangePressing = onChangeLivePressing,
+                        onIndividualTalk = onIndividualTalk,
+                        onChangeTempo = onChangeLiveTempo,
+                        onChangeWidth = onChangeLiveWidth,
+                        onToggleTimeWasting = onToggleLiveTimeWasting,
+                        modifier = Modifier.width(316.dp),
+                    )
+                }
+            }
         }
     }
 

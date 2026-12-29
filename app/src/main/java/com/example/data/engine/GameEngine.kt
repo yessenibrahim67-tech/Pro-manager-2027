@@ -773,7 +773,11 @@ object GameEngine {
         for (i in ratedPlayers.indices) {
             var p = ratedPlayers[i]
             val wasOut = p.outMatches
-            p = p.copy(outMatches = max(0, p.outMatches - 1))
+            // Single source of truth: MedicalCentreEngine decrements injury durations; GameEngine decrements suspensions/non-medical absences
+            if (p.outMatches > 0 && p.outReason != "مصاب") {
+                p = p.copy(outMatches = max(0, p.outMatches - 1))
+                if (p.outMatches == 0) p = p.copy(outReason = "")
+            }
             val lp = liveById[p.id]
             val participated = if (lp != null) (lp.isStarter || lp.subbedInAt >= 0) else (i < 11)
 
@@ -814,9 +818,18 @@ object GameEngine {
                         newNews.add(0, "📈 تطور نجم شاب: ${shortName(p.name)} وصل لقوة $updatedRating بفضل مشاركته والتدريب!")
                     }
                 }
-                p = p.copy(
+                val postLoad = FitnessFatigueEngine.applyPostMatchLoad(
+                    player = p,
+                    minutesPlayed = mins,
+                    pressingLevel = session.livePressingIndex.coerceIn(0, 4),
+                    isAwayTravel = session.awayTeamId == mine.id,
+                    harshWeather = session.atmosphere.weather != com.example.data.model.MatchWeather.CLEAR,
+                )
+                val syncedCond = min(postLoad.condition, finalStamina).coerceIn(20, 100)
+                p = postLoad.copy(
                     form = newForm,
-                    fitness = finalStamina,
+                    fitness = syncedCond,
+                    condition = syncedCond,
                     satOutCount = 0,
                     minutesPlayed = updatedMin,
                     trainingXp = updatedXp,
@@ -829,24 +842,26 @@ object GameEngine {
                 // Persist REAL in-match injury / red card / yellow cards
                 if (wasOut == 0 && lp != null) {
                     if (lp.injured && lp.injuryMatchesOut > 0) {
-                        p = p.copy(outMatches = lp.injuryMatchesOut, outReason = "مصاب")
-                        newNews.add(0, "🚑 ${p.name}: ${lp.injuryName.ifBlank { "إصابة" }}، هيغيب ${max(1, lp.injuryMatchesOut - 1)} ماتش")
+                        val dur = max(1, lp.injuryMatchesOut)
+                        p = p.copy(outMatches = dur, outReason = "مصاب")
+                        newNews.add(0, "🚑 ${p.name}: ${lp.injuryName.ifBlank { "إصابة" }}، هيغيب $dur ماتش")
                     }
                     if (lp.redCard) {
-                        p = p.copy(outMatches = max(p.outMatches, 2), outReason = "موقوف")
+                        p = p.copy(outMatches = max(p.outMatches, 1), outReason = "موقوف")
                         newNews.add(0, "🟥 ${p.name} اتطرد وموقوف الماتش الجاي")
                     } else if (lp.yellowCards > 0) {
                         val yc = p.yellowCards + lp.yellowCards
                         p = p.copy(yellowCards = yc)
                         if (yc % 5 == 0) {
-                            p = p.copy(outMatches = max(p.outMatches, 2), outReason = "موقوف")
-                            newNews.add(0, "🟨 ${p.name} موقوف لتراكم 5 إنذارات")
+                            p = p.copy(outMatches = max(p.outMatches, 1), outReason = "موقوف")
+                            newNews.add(0, "🟨 ${p.name} موقوف الماتش الجاي لتراكم 5 إنذارات")
                         }
                     }
                 }
             } else {
                 val newSat = if (p.outMatches > 0) 0 else p.satOutCount + 1
-                p = p.copy(fitness = min(100, p.fitness + 20), satOutCount = newSat)
+                val rec = FitnessFatigueEngine.applyDailyRecovery(p, isMatchDay = false, coachBonus = 1f)
+                p = rec.copy(fitness = min(100, max(rec.condition, p.fitness + 12)), satOutCount = newSat)
             }
             ratedPlayers[i] = p
         }
@@ -1057,9 +1072,22 @@ object GameEngine {
         val (aiState, aiNews) = TransferEngine.processDailyAiTransfers(scoutedState, random)
         val (pendingState, pendingNews) = TransferEngine.activatePendingTransfersIfWindowOpen(aiState)
         val (worldState, worldNews) = LivingWorldEngine.onMatchdayTick(pendingState, nextRoundNum, random)
-        val (dressingState, dressingNews) = DressingRoomEngine.onMatchdayTick(worldState, won, draw, nextRoundNum, random)
+        val (dressingState, dressingNews) = DressingRoomEngine.onMatchdayTick(
+            state = worldState,
+            won = won,
+            draw = draw,
+            roundCompleted = nextRoundNum,
+            random = random,
+            playedPlayerIds = playedIds,
+        )
         val (trainingState, trainingNews) = SquadDevelopmentEngine.applyWeeklyTrainingTick(dressingState, nextRoundNum, random)
-        val (medicalState, medicalNews) = MedicalCentreEngine.onMatchdayTick(trainingState, playedIds, nextRoundNum, random)
+        val (medicalState, medicalNews) = MedicalCentreEngine.onMatchdayTick(
+            state = trainingState,
+            playedPlayerIds = playedIds,
+            roundCompleted = nextRoundNum,
+            random = random,
+            pitchCondition = session.atmosphere.pitch,
+        )
         val (pyramidState, pyramidNews) = LeaguePyramidEngine.simulateRoundTick(medicalState, nextRoundNum, random)
         val (careerState, careerNews) = CareerBoardEngine.onMatchdayTick(
             state = pyramidState,
@@ -1153,6 +1181,10 @@ object GameEngine {
                     age = p.age + 1,
                     goals = 0,
                     fitness = 100,
+                    condition = 100,
+                    accumulatedFatigue = 0,
+                    matchSharpness = 68,
+                    personalRestDaysLeft = 0,
                     outMatches = 0,
                     outReason = "",
                     yellowCards = 0,
@@ -1317,9 +1349,10 @@ object GameEngine {
         val ceremonyInboxItem = awardsSource.inbox.firstOrNull { it.id == "world_awards_s${state.season}" }
         val finalSeasonState = medicalSeason.copy(
             statsAwards = awardsSource.statsAwards,
+            seasonCalendar = null,
             inbox = (listOfNotNull(ceremonyInboxItem) + medicalSeason.inbox).take(40),
             news = (pyramidSeasonNews + livingSeasonNews + actNews + instNews + econSeasonNews + medicalSeason.news).take(18),
-        )
+        ).let { SeasonCalendarEngine.ensureCalendar(it) }
         return ClubManagementEngine.refreshObjectives(finalSeasonState)
     }
 
@@ -1378,9 +1411,9 @@ object GameEngine {
         }
 
         val nextDay = state.currentDay + 1
-        // Gentle daily fitness recovery for squad
+        // Daily condition recovery, accumulated fatigue decay & match sharpness update
         val refreshedPlayers = state.myTeam.players.map { p ->
-            if (p.outMatches == 0 && p.fitness < 100) p.copy(fitness = min(100, p.fitness + 4)) else p
+            if (p.outMatches == 0) FitnessFatigueEngine.applyDailyRecovery(p, isMatchDay = false, coachBonus = 1f) else p
         }
         val updatedTeams = state.teams.toMutableList().apply {
             this[state.myClubIndex] = state.myTeam.copy(players = refreshedPlayers)

@@ -503,11 +503,18 @@ object WorldCatalog {
     val GK_ATTR_KEYS = listOf("غطس", "إمساك", "توزيع", "رد فعل", "تمركز")
 
     private val ROLE_CODES = listOf(
-        "keeper" to "GK", "centre back" to "CB", "sweeper" to "CB",
-        "right back" to "RB", "left back" to "LB", "defensive mid" to "DM",
-        "attacking mid" to "AM", "right mid" to "RM", "left mid" to "LM",
-        "central mid" to "CM", "right wing" to "RW", "left wing" to "LW",
-        "second striker" to "SS", "centre forward" to "ST",
+        "goalkeeper" to "GK", "keeper" to "GK",
+        "right wing back" to "RWB", "rwb" to "RWB",
+        "left wing back" to "LWB", "lwb" to "LWB",
+        "centre back" to "CB", "stopper" to "CB", "sweeper" to "CB",
+        "right back" to "RB", "left back" to "LB",
+        "defensive mid" to "DM", "holding mid" to "DM", "anchor" to "DM",
+        "attacking mid" to "AM", "playmaker" to "AM",
+        "right mid" to "RM", "left mid" to "LM",
+        "central mid" to "CM", "box to box" to "CM",
+        "right wing" to "RW", "left wing" to "LW",
+        "second striker" to "SS", "shadow striker" to "SS", "support striker" to "SS",
+        "centre forward" to "ST", "striker" to "ST",
     )
 
     private val starIndex: Map<String, Int> by lazy {

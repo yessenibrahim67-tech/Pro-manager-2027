@@ -247,7 +247,7 @@ object PositionSystemEngine {
 
         val baseScore = when {
             primary == target -> 100
-            target in secondaries -> 84
+            target in secondaries -> 88
             else -> ADJACENCY_SCORES[primary]?.get(target) ?: 18
         }
         val storedOverride = player.positionFamiliarityMap[target]
@@ -256,6 +256,7 @@ object PositionSystemEngine {
         val fam = PositionFamiliarity.fromScore(finalScore)
 
         val footNote = when {
+            player.preferredFoot != "يمين" && player.preferredFoot != "شمال" -> ""
             target in listOf("RB", "RWB", "RM") && player.preferredFoot == "شمال" -> "قدم عكسية (يميل للعمق)"
             target in listOf("LB", "LWB", "LM") && player.preferredFoot == "يمين" -> "قدم عكسية (يميل للعمق)"
             target == "RW" && player.preferredFoot == "شمال" -> "قدم مثالية لمهاجم داخلي"
@@ -418,30 +419,52 @@ object PositionSystemEngine {
      * Safe migration for legacy saves: normalizes CDM->DM, CAM->AM, CF->ST and keeps user overrides intact.
      */
     fun migratePlayerPositions(player: Player): Player {
-        val normPrimary = normalizePosCode(player.posCode)
-        val normSecondaries = player.secondaryPosCodes
+        val verifiedApplied = VerifiedPositionsCatalog.applyVerifiedProfileIfMissing(player)
+        val normPrimary = normalizePosCode(verifiedApplied.posCode)
+        val normSecondaries = verifiedApplied.secondaryPosCodes
             .map { normalizePosCode(it) }
             .filter { it != normPrimary && it in CANONICAL_POSITIONS }
             .distinct()
         val normGroup = groupForPosCode(normPrimary)
         val normMap = LinkedHashMap<String, Int>()
-        player.positionFamiliarityMap.forEach { (k, v) ->
+        verifiedApplied.positionFamiliarityMap.forEach { (k, v) ->
             val nk = normalizePosCode(k)
             normMap[nk] = maxOf(normMap[nk] ?: 0, v.coerceIn(0, 100))
         }
-        if (normPrimary == player.posCode &&
-            normSecondaries == player.secondaryPosCodes &&
-            normGroup == player.group &&
-            normMap == player.positionFamiliarityMap
+        if (normPrimary == verifiedApplied.posCode &&
+            normSecondaries == verifiedApplied.secondaryPosCodes &&
+            normGroup == verifiedApplied.group &&
+            normMap == verifiedApplied.positionFamiliarityMap
         ) {
-            return player
+            return verifiedApplied
         }
-        return player.copy(
+        return verifiedApplied.copy(
             posCode = normPrimary,
             group = normGroup,
             secondaryPosCodes = normSecondaries,
             positionFamiliarityMap = normMap,
         )
+    }
+
+    /**
+     * Updates all players in an existing saved game with verified primary/secondary/foot data
+     * without losing progress or overwriting user manual corrections.
+     */
+    fun migrateSavePositions(state: GameState): GameState {
+        var changed = false
+        val updatedTeams = state.teams.map { team ->
+            val migratedPlayers = team.players.map { p ->
+                val mp = migratePlayerPositions(p)
+                if (mp !== p) changed = true
+                mp
+            }
+            if (migratedPlayers.zip(team.players).any { (a, b) -> a !== b }) {
+                team.copy(players = migratedPlayers)
+            } else {
+                team
+            }
+        }
+        return if (changed) state.copy(teams = updatedTeams) else state
     }
 
     /**

@@ -10,13 +10,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -60,9 +61,18 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.zIndex
+import com.example.data.engine.FitnessFatigueEngine
 import com.example.data.engine.GameConstants
 import com.example.data.engine.GameEngine
 import com.example.data.engine.PositionFamiliarity
@@ -115,6 +125,8 @@ fun SquadScreen(
     onSetIndividualFocus: (String, IndividualTrainingFocus) -> Unit = { _, _ -> },
     onStartPositionTraining: (String, String) -> Unit = { _, _ -> },
     onAutoPickBalanced: () -> Unit = {},
+    onSetPlayerTrainingIntensity: (String, Int) -> Unit = { _, _ -> },
+    onGivePlayerRestDays: (String, Int) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     val mine = game.myTeam
@@ -126,28 +138,27 @@ fun SquadScreen(
     val lineupWarnings = remember(mine.players, game.formationIndex) {
         PositionSystemEngine.analyzeLineupWarnings(mine, game.formationIndex)
     }
+    val scienceAdvice = remember(mine.players) {
+        FitnessFatigueEngine.sportsScienceAdvice(game)
+    }
     val tacticEffect = GameEngine.currentTactic(game)
     val myStrength = GameEngine.strength(mine, game).roundToInt()
     val familiarity = (game.squadDev?.tacticalFamiliarity ?: 68f).roundToInt()
     var tacticsPanelTab by remember { mutableIntStateOf(0) } // 0=التكتيك, 1=ركلات ثابتة, 2=التدريب
+    var phoneSquadTab by remember { mutableIntStateOf(0) } // 0=الملعب, 1=البدلاء, 2=التكتيك واللياقة
 
-    Row(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        // 1) Interactive Tactical Pitch (48% width)
+    @Composable
+    fun PitchSection(modifier: Modifier) {
         Column(
-            modifier = Modifier
-                .weight(1.55f)
-                .fillMaxHeight(),
+            modifier = modifier,
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            // Formation bar & team strength
+            // Formation bar & team strength (horizontally scrollable on narrow phones)
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -247,198 +258,232 @@ fun SquadScreen(
                 }
             }
 
-            // Pitch Canvas with 11 Starter Nodes
-            BoxWithConstraints(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-                    .clip(RoundedCornerShape(18.dp))
-                    .border(2.dp, PitchEmerald.copy(alpha = 0.5f), RoundedCornerShape(18.dp)),
-            ) {
-                val pitchW = constraints.maxWidth.toFloat()
-                val pitchH = constraints.maxHeight.toFloat()
+            // Pitch Canvas with 11 Starter Nodes — force physical LTR coordinate space so drag gestures,
+            // token offsets, RB/LB flanks, and Canvas passing links align 1:1 with the user's finger.
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                BoxWithConstraints(
+                    contentAlignment = Alignment.TopStart,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .clip(RoundedCornerShape(18.dp))
+                        .border(2.dp, PitchEmerald.copy(alpha = 0.5f), RoundedCornerShape(18.dp)),
+                ) {
+                    val pitchW = constraints.maxWidth.toFloat()
+                    val pitchH = constraints.maxHeight.toFloat()
+                    val haptic = LocalHapticFeedback.current
+                    val density = LocalDensity.current
 
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val w = size.width
-                    val h = size.height
-                    // Alternating mowed grass stripes
-                    val stripeCount = 10
-                    val stripeH = h / stripeCount
-                    for (s in 0 until stripeCount) {
-                        drawRect(
-                            color = if (s % 2 == 0) TurfLight else TurfDark,
-                            topLeft = Offset(0f, s * stripeH),
-                            size = Size(w, stripeH + 1f),
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val w = size.width
+                        val h = size.height
+                        // Alternating mowed grass stripes
+                        val stripeCount = 10
+                        val stripeH = h / stripeCount
+                        for (s in 0 until stripeCount) {
+                            drawRect(
+                                color = if (s % 2 == 0) TurfLight else TurfDark,
+                                topLeft = Offset(0f, s * stripeH),
+                                size = Size(w, stripeH + 1f),
+                            )
+                        }
+
+                        // Pitch markings
+                        val pad = 10f
+                        val innerW = w - pad * 2
+                        val innerH = h - pad * 2
+                        val strokeStyle = Stroke(width = 2.5f)
+                        drawRoundRect(
+                            color = TurfLine,
+                            topLeft = Offset(pad, pad),
+                            size = Size(innerW, innerH),
+                            cornerRadius = CornerRadius(8f, 8f),
+                            style = strokeStyle,
                         )
+                        // Halfway line
+                        drawLine(
+                            color = TurfLine,
+                            start = Offset(pad, h / 2f),
+                            end = Offset(w - pad, h / 2f),
+                            strokeWidth = 2.5f,
+                        )
+                        // Center circle
+                        val circleR = innerW.coerceAtMost(innerH) * 0.14f
+                        drawCircle(
+                            color = TurfLine,
+                            radius = circleR,
+                            center = Offset(w / 2f, h / 2f),
+                            style = strokeStyle,
+                        )
+                        drawCircle(color = TurfLine, radius = 4f, center = Offset(w / 2f, h / 2f))
+
+                        // Top & Bottom Penalty Boxes
+                        val boxW = innerW * 0.48f
+                        val boxH = innerH * 0.16f
+                        drawRect(
+                            color = TurfLine,
+                            topLeft = Offset((w - boxW) / 2f, pad),
+                            size = Size(boxW, boxH),
+                            style = strokeStyle,
+                        )
+                        drawRect(
+                            color = TurfLine,
+                            topLeft = Offset((w - boxW) / 2f, h - pad - boxH),
+                            size = Size(boxW, boxH),
+                            style = strokeStyle,
+                        )
+
+                        // Tactical passing links between teammates
+                        GameConstants.PASSING_LINKS.forEach { (aIdx, bIdx) ->
+                            val a = formation.spots.getOrNull(aIdx)
+                            val b = formation.spots.getOrNull(bIdx)
+                            if (a != null && b != null) {
+                                drawLine(
+                                    color = PitchEmerald.copy(alpha = 0.42f),
+                                    start = Offset(a.x * w, a.y * h),
+                                    end = Offset(b.x * w, b.y * h),
+                                    strokeWidth = 2f,
+                                )
+                            }
+                        }
                     }
 
-                    // Pitch markings
-                    val pad = 10f
-                    val innerW = w - pad * 2
-                    val innerH = h - pad * 2
-                    val strokeStyle = Stroke(width = 2.5f)
-                    drawRoundRect(
-                        color = TurfLine,
-                        topLeft = Offset(pad, pad),
-                        size = Size(innerW, innerH),
-                        cornerRadius = CornerRadius(8f, 8f),
-                        style = strokeStyle,
-                    )
-                    // Halfway line
-                    drawLine(
-                        color = TurfLine,
-                        start = Offset(pad, h / 2f),
-                        end = Offset(w - pad, h / 2f),
-                        strokeWidth = 2.5f,
-                    )
-                    // Center circle
-                    val circleR = innerW.coerceAtMost(innerH) * 0.14f
-                    drawCircle(
-                        color = TurfLine,
-                        radius = circleR,
-                        center = Offset(w / 2f, h / 2f),
-                        style = strokeStyle,
-                    )
-                    drawCircle(color = TurfLine, radius = 4f, center = Offset(w / 2f, h / 2f))
+                    // 11 Clickable & Draggable Starter Tokens
+                    val tokenW = 72.dp
+                    val tokenH = 62.dp
+                    val tokenWPx = with(density) { tokenW.toPx() }
+                    val tokenHPx = with(density) { tokenH.toPx() }
 
-                    // Top & Bottom Penalty Boxes
-                    val boxW = innerW * 0.48f
-                    val boxH = innerH * 0.16f
-                    drawRect(
-                        color = TurfLine,
-                        topLeft = Offset((w - boxW) / 2f, pad),
-                        size = Size(boxW, boxH),
-                        style = strokeStyle,
-                    )
-                    drawRect(
-                        color = TurfLine,
-                        topLeft = Offset((w - boxW) / 2f, h - pad - boxH),
-                        size = Size(boxW, boxH),
-                        style = strokeStyle,
-                    )
+                    val starters = players.take(11)
+                    val latestFormation by rememberUpdatedState(formation)
+                    val latestStartersSize by rememberUpdatedState(starters.size)
+                    val latestOnSwapPlayers by rememberUpdatedState(onSwapPlayers)
 
-                    // Tactical passing links between teammates
-                    GameConstants.PASSING_LINKS.forEach { (aIdx, bIdx) ->
-                        val a = formation.spots.getOrNull(aIdx)
-                        val b = formation.spots.getOrNull(bIdx)
-                        if (a != null && b != null) {
-                            drawLine(
-                                color = PitchEmerald.copy(alpha = 0.42f),
-                                start = Offset(a.x * w, a.y * h),
-                                end = Offset(b.x * w, b.y * h),
-                                strokeWidth = 2f,
+                    var draggingIdx by remember { mutableIntStateOf(-1) }
+                    var dragOffsetX by remember { mutableFloatStateOf(0f) }
+                    var dragOffsetY by remember { mutableFloatStateOf(0f) }
+                    var dropTargetIdx by remember { mutableIntStateOf(-1) }
+
+                    starters.forEachIndexed { idx, player ->
+                        val spot = formation.spots[idx]
+                        val maxX = (pitchW - tokenWPx).coerceAtLeast(0f)
+                        val maxY = (pitchH - tokenHPx).coerceAtLeast(0f)
+                        val baseX = (spot.x * pitchW - tokenWPx / 2f).coerceIn(0f, maxX)
+                        val baseY = (spot.y * pitchH - tokenHPx / 2f).coerceIn(0f, maxY)
+                        val isDragging = idx == draggingIdx
+                        val baseXInt = baseX.roundToInt()
+                        val baseYInt = baseY.roundToInt()
+                        val clampedDragX = if (isDragging) (baseX + dragOffsetX).coerceIn(0f, maxX) - baseX else 0f
+                        val clampedDragY = if (isDragging) (baseY + dragOffsetY).coerceIn(0f, maxY) - baseY else 0f
+                        val isSelected = idx == pickedPlayerIndex || idx == dropTargetIdx || isDragging
+                        val isCaptain = game.captainName == player.name && player.name.isNotEmpty()
+                        val dutyShort = when (game.tactics.slotDuties[idx]) {
+                            "هجوم" -> "ه"
+                            "دفاع" -> "د"
+                            "دعم" -> "م"
+                            else -> ""
+                        }
+
+                        val targetSlotPos = slotPosCodes.getOrElse(idx) { "CM" }
+                        val posEval = PositionSystemEngine.evaluatePosition(player, targetSlotPos)
+
+                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                            PitchPlayerToken(
+                                player = player,
+                                slotPosCode = targetSlotPos,
+                                posEval = posEval,
+                                isSelected = isSelected,
+                                isCaptain = isCaptain,
+                                dutyBadge = dutyShort,
+                                onClick = { onPlayerTapped(idx) },
+                                modifier = Modifier
+                                    .zIndex(if (isDragging) 20f else if (idx == dropTargetIdx) 10f else 1f)
+                                    .absoluteOffset { IntOffset(baseXInt, baseYInt) }
+                                    .width(tokenW)
+                                    .height(tokenH)
+                                    .pointerInput(idx, pitchW, pitchH) {
+                                        detectDragGestures(
+                                            onDragStart = {
+                                                draggingIdx = idx
+                                                dragOffsetX = 0f
+                                                dragOffsetY = 0f
+                                                dropTargetIdx = -1
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            },
+                                            onDragCancel = {
+                                                draggingIdx = -1
+                                                dragOffsetX = 0f
+                                                dragOffsetY = 0f
+                                                dropTargetIdx = -1
+                                            },
+                                            onDragEnd = {
+                                                val target = dropTargetIdx
+                                                if (target in 0..10 && target != idx && target < latestStartersSize) {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    latestOnSwapPlayers(idx, target)
+                                                }
+                                                draggingIdx = -1
+                                                dragOffsetX = 0f
+                                                dragOffsetY = 0f
+                                                dropTargetIdx = -1
+                                            },
+                                            onDrag = { change, dragAmount ->
+                                                change.consume()
+                                                dragOffsetX += dragAmount.x
+                                                dragOffsetY += dragAmount.y
+                                                val spots = latestFormation.spots
+                                                val curSpot = spots.getOrNull(idx) ?: return@detectDragGestures
+                                                val curBaseX = (curSpot.x * pitchW - tokenWPx / 2f).coerceIn(0f, maxX)
+                                                val curBaseY = (curSpot.y * pitchH - tokenHPx / 2f).coerceIn(0f, maxY)
+                                                val curCenterX = (curBaseX + dragOffsetX).coerceIn(0f, maxX) + tokenWPx / 2f
+                                                val curCenterY = (curBaseY + dragOffsetY).coerceIn(0f, maxY) + tokenHPx / 2f
+                                                var nearest = -1
+                                                var bestDist = Float.MAX_VALUE
+                                                for (other in 0 until latestStartersSize.coerceAtMost(spots.size)) {
+                                                    if (other != idx) {
+                                                        val osp = spots[other]
+                                                        val ox = osp.x * pitchW
+                                                        val oy = osp.y * pitchH
+                                                        val dx = curCenterX - ox
+                                                        val dy = curCenterY - oy
+                                                        val dist = dx * dx + dy * dy
+                                                        if (dist < bestDist) {
+                                                            bestDist = dist
+                                                            nearest = other
+                                                        }
+                                                    }
+                                                }
+                                                val snapRadius = maxOf(tokenWPx, tokenHPx) * 1.65f
+                                                val nextTarget = if (bestDist <= snapRadius * snapRadius) nearest else -1
+                                                if (nextTarget != dropTargetIdx && nextTarget >= 0) {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                }
+                                                dropTargetIdx = nextTarget
+                                            },
+                                        )
+                                    }
+                                    .graphicsLayer {
+                                        translationX = clampedDragX
+                                        translationY = clampedDragY
+                                        val s = if (isDragging) 1.09f else if (idx == dropTargetIdx) 1.05f else 1f
+                                        scaleX = s
+                                        scaleY = s
+                                        alpha = if (isDragging) 0.96f else 1f
+                                    }
+                                    .testTag("starter_slot_$idx"),
                             )
                         }
                     }
                 }
-
-                // 11 Clickable Starter Tokens
-                val tokenW = 70.dp
-                val tokenH = 60.dp
-                val tokenWPx = with(androidx.compose.ui.platform.LocalDensity.current) { tokenW.toPx() }
-                val tokenHPx = with(androidx.compose.ui.platform.LocalDensity.current) { tokenH.toPx() }
-
-                val starters = players.take(11)
-                var draggingIdx by remember { mutableIntStateOf(-1) }
-                var dragOffsetX by remember { mutableFloatStateOf(0f) }
-                var dragOffsetY by remember { mutableFloatStateOf(0f) }
-                var dropTargetIdx by remember { mutableIntStateOf(-1) }
-
-                starters.forEachIndexed { idx, player ->
-                    val spot = formation.spots[idx]
-                    val baseX = (spot.x * pitchW - tokenWPx / 2f).coerceIn(0f, (pitchW - tokenWPx).coerceAtLeast(0f))
-                    val baseY = (spot.y * pitchH - tokenHPx / 2f).coerceIn(0f, (pitchH - tokenHPx).coerceAtLeast(0f))
-                    val isDragging = idx == draggingIdx
-                    val xOff = (baseX + if (isDragging) dragOffsetX else 0f).roundToInt()
-                    val yOff = (baseY + if (isDragging) dragOffsetY else 0f).roundToInt()
-                    val isSelected = idx == pickedPlayerIndex || idx == dropTargetIdx
-                    val isCaptain = game.captainName == player.name && player.name.isNotEmpty()
-                    val dutyShort = when (game.tactics.slotDuties[idx]) {
-                        "هجوم" -> "ه"
-                        "دفاع" -> "د"
-                        "دعم" -> "م"
-                        else -> ""
-                    }
-
-                    val targetSlotPos = slotPosCodes.getOrElse(idx) { "CM" }
-                    val posEval = PositionSystemEngine.evaluatePosition(player, targetSlotPos)
-
-                    PitchPlayerToken(
-                        player = player,
-                        slotPosCode = targetSlotPos,
-                        posEval = posEval,
-                        isSelected = isSelected,
-                        isCaptain = isCaptain,
-                        dutyBadge = dutyShort,
-                        onClick = { onPlayerTapped(idx) },
-                        modifier = Modifier
-                            .zIndex(if (isDragging) 10f else 1f)
-                            .offset { IntOffset(xOff, yOff) }
-                            .width(tokenW)
-                            .height(tokenH)
-                            .pointerInput(idx, pitchW, pitchH, starters.size) {
-                                detectDragGestures(
-                                    onDragStart = {
-                                        draggingIdx = idx
-                                        dragOffsetX = 0f
-                                        dragOffsetY = 0f
-                                        dropTargetIdx = -1
-                                    },
-                                    onDragCancel = {
-                                        draggingIdx = -1
-                                        dragOffsetX = 0f
-                                        dragOffsetY = 0f
-                                        dropTargetIdx = -1
-                                    },
-                                    onDragEnd = {
-                                        val target = dropTargetIdx
-                                        if (target in 0..10 && target != idx && target < starters.size) {
-                                            onSwapPlayers(idx, target)
-                                        }
-                                        draggingIdx = -1
-                                        dragOffsetX = 0f
-                                        dragOffsetY = 0f
-                                        dropTargetIdx = -1
-                                    },
-                                    onDrag = { change, dragAmount ->
-                                        change.consume()
-                                        dragOffsetX += dragAmount.x
-                                        dragOffsetY += dragAmount.y
-                                        val curCenterX = baseX + tokenWPx / 2f + dragOffsetX
-                                        val curCenterY = baseY + tokenHPx / 2f + dragOffsetY
-                                        var nearest = -1
-                                        var bestDist = Float.MAX_VALUE
-                                        starters.indices.forEach { other ->
-                                            if (other != idx) {
-                                                val osp = formation.spots[other]
-                                                val ox = osp.x * pitchW
-                                                val oy = osp.y * pitchH
-                                                val dx = curCenterX - ox
-                                                val dy = curCenterY - oy
-                                                val dist = dx * dx + dy * dy
-                                                if (dist < bestDist) {
-                                                    bestDist = dist
-                                                    nearest = other
-                                                }
-                                            }
-                                        }
-                                        val snapThreshold = (tokenWPx * 1.1f) * (tokenWPx * 1.1f)
-                                        dropTargetIdx = if (bestDist <= snapThreshold) nearest else -1
-                                    },
-                                )
-                            }
-                            .testTag("starter_slot_$idx"),
-                    )
-                }
             }
         }
+    }
 
-        // 2) Bench Column (24% width)
+    @Composable
+    fun BenchSection(modifier: Modifier) {
         TacticalCard(
             containerColor = MidnightPitch.copy(alpha = 0.90f),
-            modifier = Modifier
-                .weight(0.78f)
-                .fillMaxHeight(),
+            modifier = modifier,
         ) {
             Column(
                 modifier = Modifier
@@ -605,13 +650,13 @@ fun SquadScreen(
                 }
             }
         }
+    }
 
-        // 3) Tactics Control Panel (28% width)
+    @Composable
+    fun TacticsSection(modifier: Modifier) {
         TacticalCard(
             containerColor = MidnightPitch.copy(alpha = 0.90f),
-            modifier = Modifier
-                .weight(0.95f)
-                .fillMaxHeight(),
+            modifier = modifier,
         ) {
             Column(
                 modifier = Modifier
@@ -672,9 +717,88 @@ fun SquadScreen(
                 }
 
                 if (tacticsPanelTab == 2) {
+                    // Step 5: Sports Science Advice + Condition / Fatigue / Sharpness + Training Intensity & Rest Days
+                    val selPlayer = players.getOrNull(pickedPlayerIndex)
+                    if (selPlayer != null) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = VoidNavy.copy(alpha = 0.85f),
+                            border = BorderStroke(1.dp, BroadcastCyan.copy(alpha = 0.55f)),
+                            modifier = Modifier.fillMaxWidth().testTag("player_fitness_card"),
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    text = "الحالة البدنية: ${GameEngine.shortName(selPlayer.name)}",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = Color.White,
+                                )
+                                FitnessMetricBar("الجاهزية", selPlayer.condition, PitchEmerald)
+                                FitnessMetricBar("الإرهاق المتراكم", selPlayer.accumulatedFatigue, AlertCrimson)
+                                FitnessMetricBar("حساسية المباريات", selPlayer.matchSharpness, BroadcastCyan)
+                                if (selPlayer.personalRestDaysLeft > 0) {
+                                    Text(
+                                        text = "راحة شخصية متبقية: ${selPlayer.personalRestDaysLeft} أيام",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = ChampionGold,
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    FitnessFatigueEngine.TRAINING_INTENSITY_LABELS.forEachIndexed { idx, label ->
+                                        val active = selPlayer.trainingIntensity == idx
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = if (active) PitchEmeraldDeep else CardSurface,
+                                            border = BorderStroke(1.dp, if (active) PitchEmerald else CardStroke),
+                                            modifier = Modifier
+                                                .height(48.dp)
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .clickable { onSetPlayerTrainingIntensity(selPlayer.id, idx) }
+                                                .testTag("intensity_btn_$idx"),
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp)) {
+                                                Text(label, fontSize = 10.sp, color = if (active) Color.White else TextSecondary, maxLines = 1)
+                                            }
+                                        }
+                                    }
+                                }
+                                OutlinedButton(
+                                    onClick = { onGivePlayerRestDays(selPlayer.id, 3) },
+                                    border = BorderStroke(1.dp, ChampionGold),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("give_rest_days_btn"),
+                                ) {
+                                    Text("منح راحة 3 أيام للتعافي", fontSize = 11.sp, color = ChampionGold, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                    if (scienceAdvice.isNotEmpty()) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = AlertCrimson.copy(alpha = 0.12f),
+                            border = BorderStroke(1.dp, WarnAmber.copy(alpha = 0.6f)),
+                            modifier = Modifier.fillMaxWidth().testTag("sports_science_advice_card"),
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text("توصيات علوم الرياضة (${scienceAdvice.size})", style = MaterialTheme.typography.labelLarge, color = WarnAmber)
+                                scienceAdvice.take(3).forEach { adv ->
+                                    Text(
+                                        text = "• ${adv.playerName}: ${adv.message} — ${adv.recommendedAction}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.White,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                    }
                     TrainingPlanPane(
                         game = game,
-                        selectedPlayer = players.getOrNull(pickedPlayerIndex),
+                        selectedPlayer = selPlayer,
                         onSetWeeklySession = onSetWeeklySession,
                         onSetIndividualFocus = onSetIndividualFocus,
                         onStartPositionTraining = onStartPositionTraining,
@@ -866,6 +990,76 @@ fun SquadScreen(
             }
         }
     }
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+    ) {
+        val isPhone = maxWidth < 720.dp
+        if (isPhone) {
+            Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("الملعب" to 0, "البدلاء" to 1, "التكتيك واللياقة" to 2).forEach { (title, idx) ->
+                        val active = phoneSquadTab == idx
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (active) PitchEmeraldDeep else MidnightPitch,
+                            border = BorderStroke(1.dp, if (active) PitchEmerald else CardStroke),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { phoneSquadTab = idx }
+                                .testTag("phone_squad_tab_$idx"),
+                        ) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 4.dp)) {
+                                Text(title, style = MaterialTheme.typography.labelMedium, color = if (active) Color.White else TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+                when (phoneSquadTab) {
+                    0 -> PitchSection(modifier = Modifier.fillMaxWidth().weight(1f))
+                    1 -> BenchSection(modifier = Modifier.fillMaxWidth().weight(1f))
+                    else -> TacticsSection(modifier = Modifier.fillMaxWidth().weight(1f))
+                }
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxSize(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                PitchSection(modifier = Modifier.weight(1.55f).fillMaxHeight())
+                BenchSection(modifier = Modifier.weight(0.78f).fillMaxHeight())
+                TacticsSection(modifier = Modifier.weight(0.95f).fillMaxHeight())
+            }
+        }
+    }
+}
+
+@Composable
+private fun FitnessMetricBar(label: String, value: Int, color: Color) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(label, style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+            Text("$value%", fontFamily = ReadexProFontFamily, fontWeight = FontWeight.Bold, fontSize = 11.sp, color = color)
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(6.dp)
+                .clip(RoundedCornerShape(4.dp))
+                .background(CardSurface),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth((value / 100f).coerceIn(0.03f, 1f))
+                    .fillMaxHeight()
+                    .background(color),
+            )
+        }
+    }
 }
 
 @Composable
@@ -920,16 +1114,21 @@ private fun PitchPlayerToken(
                 fontSize = 12.sp,
                 color = RatingColor(player.rating),
             )
+            val realPos = PositionSystemEngine.normalizePosCode(player.posCode)
             Text(
                 text = buildString {
                     if (isCaptain) append("🅒")
                     if (posMismatch) append("⚠")
-                    append(slotPosCode)
+                    if (realPos == slotPosCode) {
+                        append(realPos)
+                    } else {
+                        append("$realPos→$slotPosCode")
+                    }
                     if (dutyBadge.isNotEmpty()) append("·$dutyBadge")
                 },
                 fontFamily = ReadexProFontFamily,
                 fontWeight = FontWeight.SemiBold,
-                fontSize = 9.sp,
+                fontSize = if (realPos == slotPosCode) 9.sp else 7.5.sp,
                 color = when {
                     posMismatch -> AlertCrimson
                     isCaptain -> ChampionGold

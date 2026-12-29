@@ -356,6 +356,11 @@ fun DrawsAndRegistrationPane(
                         Text("الأجانب: $foreignReg/${activeReg.maxForeign}", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = if (foreignReg > activeReg.maxForeign) AlertCrimson else BroadcastCyan)
                         Text(if (activeReg.isLocked) "مغلقة" else "موعد الإغلاق: ج${activeReg.deadlineRound}", fontSize = 11.sp, color = TextSecondary)
                     }
+                    Text(
+                        text = com.example.data.engine.SquadAuditEngine.clubRegistrationSummary(game, game.myTeam),
+                        fontSize = 10.sp,
+                        color = ChampionGold,
+                    )
                     LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                         items(game.myTeam.players.sortedByDescending { it.rating }, key = { it.id }) { p ->
                             val isReg = p.id in regIds
@@ -374,9 +379,11 @@ fun DrawsAndRegistrationPane(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
+                                    Text("#${p.shirtNumber.takeIf { it > 0 } ?: '-'}", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = TextSecondary)
                                     Text(p.posCode, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = ChampionGold)
                                     Text(p.name, fontSize = 12.sp, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     if (isForeign) Text("أجنبي", fontSize = 10.sp, color = BroadcastCyan)
+                                    if (p.isLoanedIn) Text("معار", fontSize = 10.sp, color = ChampionGold)
                                 }
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Text("${p.rating}", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = TextSecondary)

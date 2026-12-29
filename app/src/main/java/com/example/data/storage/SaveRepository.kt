@@ -22,12 +22,16 @@ import com.example.data.model.TeamOfSeasonSlot
 import com.example.data.model.WorldAwardCategory
 import com.example.data.model.WorldAwardCeremonyResult
 import com.example.data.model.WorldAwardNominee
+import com.example.data.model.LeagueSquadComparisonReport
 import com.example.data.model.BoardObjective
 import com.example.data.model.CareerSlotMeta
 import com.example.data.model.CareerStats
 import com.example.data.model.ClubManagementState
+import com.example.data.model.CompetitionDrawPot
 import com.example.data.model.CompetitionsState
 import com.example.data.model.ContinentalGroupRow
+import com.example.data.model.ContinentalLeagueRow
+import com.example.data.model.ContinentalPhaseFixture
 import com.example.data.model.ContinentalState
 import com.example.data.model.CupFixture
 import com.example.data.model.DomesticCupState
@@ -41,6 +45,9 @@ import com.example.data.model.InboxCategory
 import com.example.data.model.InboxMessage
 import com.example.data.model.IncomingOffer
 import com.example.data.model.LoanedPlayer
+import com.example.data.model.CalendarBlockType
+import com.example.data.model.CalendarMatchEntry
+import com.example.data.model.SeasonCalendarState
 import com.example.data.model.NationalTeamState
 import com.example.data.model.Player
 import com.example.data.model.SeasonHistoryEntry
@@ -909,6 +916,10 @@ class SaveRepository(private val context: Context) {
                             put("rb", inj.rushedBack)
                             put("sr", inj.startedRound)
                             put("cp", inj.costPaid)
+                            put("emn", inj.estimatedMinMatches)
+                            put("emx", inj.estimatedMaxMatches)
+                            put("unc", inj.uncertaintyNote)
+                            put("cau", inj.causeLabel)
                         })
                     }
                 })
@@ -1113,6 +1124,50 @@ class SaveRepository(private val context: Context) {
                 })
             })
         }
+        if (s.squadAuditReports.isNotEmpty()) {
+            put("squad_audit_reports", JSONArray().apply {
+                s.squadAuditReports.take(30).forEach { r ->
+                    put(JSONObject().apply {
+                        put("slug", r.leagueSlug)
+                        put("ln", r.leagueName)
+                        put("reg", r.region)
+                        put("cc", r.clubCount)
+                        put("pb", r.playersBefore)
+                        put("pa", r.playersAfter)
+                        put("add", r.addedCount)
+                        put("rem", r.removedCount)
+                        put("la", r.loansActiveCount)
+                        put("lr", r.loansReturnedCount)
+                        put("dr", r.duplicatesResolvedCount)
+                        put("sf", r.shirtConflictsFixed)
+                        put("ry", r.reserveYouthCount)
+                        put("fi", r.foreignLimitIssues)
+                        put("si", r.squadLimitIssues)
+                        put("src", r.sourceLabel)
+                        put("dt", r.dateChecked)
+                        put("lv", r.isLiveVerified)
+                        put("unv", JSONArray(r.unverifiedItems))
+                    })
+                }
+            })
+        }
+        s.seasonCalendar?.let { cal ->
+            put("season_cal", JSONObject().apply {
+                put("s", cal.season)
+                put("d", cal.currentDayOfSeason)
+                put("sr", cal.lastStopReason)
+                put("ms", JSONArray().apply {
+                    cal.matches.forEach { m ->
+                        put(JSONObject().apply {
+                            put("id", m.id); put("d", m.dayOfSeason); put("dl", m.dateLabel)
+                            put("tp", m.type.name); put("tt", m.title); put("op", m.opponent)
+                            put("ih", m.isHome); put("cn", m.competitionName); put("rn", m.roundNumber)
+                            put("pl", m.played); put("pp", m.postponed); put("rd", m.restDaysSincePrevMatch)
+                        })
+                    }
+                })
+            })
+        }
     }
 
     private fun encodeTactics(t: TacticsConfig): JSONObject = JSONObject().apply {
@@ -1234,6 +1289,11 @@ class SaveRepository(private val context: Context) {
         })
         put("pver", p.positionVerifiedByUser)
         put("pnote", p.positionReportNote)
+        put("cond", p.condition)
+        put("afat", p.accumulatedFatigue)
+        put("mshp", p.matchSharpness)
+        put("tint", p.trainingIntensity)
+        put("rdl", p.personalRestDaysLeft)
     }
 
     private fun decodePlayer(pj: JSONObject, pIdx: Int): Player {
@@ -1327,6 +1387,11 @@ class SaveRepository(private val context: Context) {
             },
             positionVerifiedByUser = pj.optBoolean("pver", false),
             positionReportNote = pj.optString("pnote", ""),
+            condition = pj.optInt("cond", pj.optInt("fit", 100)),
+            accumulatedFatigue = pj.optInt("afat", 0),
+            matchSharpness = pj.optInt("mshp", 78),
+            trainingIntensity = pj.optInt("tint", 2),
+            personalRestDaysLeft = pj.optInt("rdl", 0),
         )
         return PositionSystemEngine.migratePlayerPositions(WorldCatalog.ensurePlayerStats(rawPlayer))
     }
@@ -2061,6 +2126,10 @@ class SaveRepository(private val context: Context) {
                             rushedBack = o.optBoolean("rb", false),
                             startedRound = o.optInt("sr", 0),
                             costPaid = o.optInt("cp", 0),
+                            estimatedMinMatches = o.optInt("emn", o.optInt("mt", 2)),
+                            estimatedMaxMatches = o.optInt("emx", o.optInt("mt", 2)),
+                            uncertaintyNote = o.optString("unc", ""),
+                            causeLabel = o.optString("cau", ""),
                         ))
                     }
                 }
@@ -2401,6 +2470,68 @@ class SaveRepository(private val context: Context) {
                     allTimeCareerMatches = sa.optInt("atm", 0),
                 )
             },
+            squadAuditReports = buildList {
+                j.optJSONArray("squad_audit_reports")?.let { arr ->
+                    for (i in 0 until arr.length()) {
+                        val o = arr.optJSONObject(i) ?: continue
+                        add(
+                            LeagueSquadComparisonReport(
+                                leagueSlug = o.optString("slug", "egy.1"),
+                                leagueName = o.optString("ln"),
+                                region = o.optString("reg", "مصر"),
+                                clubCount = o.optInt("cc", 0),
+                                playersBefore = o.optInt("pb", 0),
+                                playersAfter = o.optInt("pa", 0),
+                                addedCount = o.optInt("add", 0),
+                                removedCount = o.optInt("rem", 0),
+                                loansActiveCount = o.optInt("la", 0),
+                                loansReturnedCount = o.optInt("lr", 0),
+                                duplicatesResolvedCount = o.optInt("dr", 0),
+                                shirtConflictsFixed = o.optInt("sf", 0),
+                                reserveYouthCount = o.optInt("ry", 0),
+                                foreignLimitIssues = o.optInt("fi", 0),
+                                squadLimitIssues = o.optInt("si", 0),
+                                sourceLabel = o.optString("src", "قاعدة مدمجة تقديرية (غير مُتحقّق لموسم 2026/27)"),
+                                dateChecked = o.optString("dt", "2026-12-29"),
+                                isLiveVerified = o.optBoolean("lv", false),
+                                unverifiedItems = o.optJSONArray("unv").toStringList(),
+                            )
+                        )
+                    }
+                }
+            },
+            seasonCalendar = j.optJSONObject("season_cal")?.let { cj ->
+                val matches = buildList {
+                    val ma = cj.optJSONArray("ms") ?: return@buildList
+                    for (i in 0 until ma.length()) {
+                        val o = ma.optJSONObject(i) ?: continue
+                        val type = runCatching { CalendarBlockType.valueOf(o.optString("tp", "LEAGUE")) }
+                            .getOrDefault(CalendarBlockType.LEAGUE)
+                        add(
+                            CalendarMatchEntry(
+                                id = o.optString("id"),
+                                dayOfSeason = o.optInt("d", 0),
+                                dateLabel = o.optString("dl"),
+                                type = type,
+                                title = o.optString("tt"),
+                                opponent = o.optString("op"),
+                                isHome = o.optBoolean("ih", true),
+                                competitionName = o.optString("cn"),
+                                roundNumber = o.optInt("rn", 0),
+                                played = o.optBoolean("pl", false),
+                                postponed = o.optBoolean("pp", false),
+                                restDaysSincePrevMatch = o.optInt("rd", 7),
+                            )
+                        )
+                    }
+                }
+                SeasonCalendarState(
+                    season = cj.optInt("s", 1),
+                    currentDayOfSeason = cj.optInt("d", 0),
+                    matches = matches,
+                    lastStopReason = cj.optString("sr"),
+                )
+            },
         )
     }
 
@@ -2480,6 +2611,44 @@ class SaveRepository(private val context: Context) {
                                 put("m", row.isMine)
                             })
                         }
+                    })
+                }
+            })
+            // Realism Step 3 fields
+            put("ft", c.continental.formatType)
+            put("cc", c.continental.continentCode)
+            put("tc", c.continental.tierCode)
+            put("tot", c.continental.totalClubs)
+            put("tmd", c.continental.totalMatchdays)
+            put("pc", c.continental.potCount)
+            put("ag_r", c.continental.awayGoalsRuleActive)
+            put("tlf", c.continental.twoLegFinal)
+            put("qn", c.continental.qualificationNote)
+            put("dr", JSONArray(c.continental.drawRestrictions))
+            put("opp", JSONArray(c.continental.myOpponents))
+            put("uv", c.continental.isUnverifiedList)
+            put("pots", JSONArray().apply {
+                c.continental.pots.forEach { pot ->
+                    put(JSONObject().apply {
+                        put("pn", pot.potNumber)
+                        put("cl", JSONArray(pot.clubs))
+                    })
+                }
+            })
+            put("lpt", JSONArray().apply {
+                c.continental.leaguePhaseTable.forEach { r ->
+                    put(JSONObject().apply {
+                        put("c", r.clubName); put("cc", r.countryCode); put("pot", r.pot)
+                        put("p", r.played); put("w", r.wins); put("d", r.draws); put("l", r.losses)
+                        put("gf", r.gf); put("ga", r.ga); put("pts", r.points); put("m", r.isMine)
+                    })
+                }
+            })
+            put("lpf", JSONArray().apply {
+                c.continental.leaguePhaseFixtures.forEach { fx ->
+                    put(JSONObject().apply {
+                        put("id", fx.id); put("md", fx.matchday); put("h", fx.homeClub); put("a", fx.awayClub)
+                        put("m", fx.isMyMatch); put("hg", fx.homeGoals); put("ag", fx.awayGoals); put("pl", fx.played)
                     })
                 }
             })
@@ -2664,6 +2833,64 @@ class SaveRepository(private val context: Context) {
                 myGroupIndex = contJ.optInt("mg", 0),
                 championName = contJ.optString("ch"),
                 eliminated = contJ.optBoolean("el", false),
+                formatType = contJ.optString("ft", "GROUPS_16"),
+                continentCode = contJ.optString("cc", "AFRICA"),
+                tierCode = contJ.optInt("tc", 1),
+                totalClubs = contJ.optInt("tot", 16),
+                totalMatchdays = contJ.optInt("tmd", 6),
+                potCount = contJ.optInt("pc", 4),
+                awayGoalsRuleActive = contJ.optBoolean("ag_r", false),
+                twoLegFinal = contJ.optBoolean("tlf", false),
+                qualificationNote = contJ.optString("qn", ""),
+                drawRestrictions = contJ.optJSONArray("dr").toStringList(),
+                myOpponents = contJ.optJSONArray("opp").toStringList(),
+                isUnverifiedList = contJ.optBoolean("uv", true),
+                pots = buildList {
+                    val pa = contJ.optJSONArray("pots") ?: return@buildList
+                    for (i in 0 until pa.length()) {
+                        val pj = pa.optJSONObject(i) ?: continue
+                        add(CompetitionDrawPot(pj.optInt("pn", i + 1), pj.optJSONArray("cl").toStringList()))
+                    }
+                },
+                leaguePhaseTable = buildList {
+                    val ta = contJ.optJSONArray("lpt") ?: return@buildList
+                    for (i in 0 until ta.length()) {
+                        val rj = ta.optJSONObject(i) ?: continue
+                        add(
+                            ContinentalLeagueRow(
+                                clubName = rj.optString("c"),
+                                countryCode = rj.optString("cc"),
+                                pot = rj.optInt("pot", 1),
+                                played = rj.optInt("p", 0),
+                                wins = rj.optInt("w", 0),
+                                draws = rj.optInt("d", 0),
+                                losses = rj.optInt("l", 0),
+                                gf = rj.optInt("gf", 0),
+                                ga = rj.optInt("ga", 0),
+                                points = rj.optInt("pts", 0),
+                                isMine = rj.optBoolean("m", false),
+                            )
+                        )
+                    }
+                },
+                leaguePhaseFixtures = buildList {
+                    val fa = contJ.optJSONArray("lpf") ?: return@buildList
+                    for (i in 0 until fa.length()) {
+                        val fj = fa.optJSONObject(i) ?: continue
+                        add(
+                            ContinentalPhaseFixture(
+                                id = fj.optString("id"),
+                                matchday = fj.optInt("md", 1),
+                                homeClub = fj.optString("h"),
+                                awayClub = fj.optString("a"),
+                                isMyMatch = fj.optBoolean("m", false),
+                                homeGoals = fj.optInt("hg", 0),
+                                awayGoals = fj.optInt("ag", 0),
+                                played = fj.optBoolean("pl", false),
+                            )
+                        )
+                    }
+                },
             ),
             nationalTeam = NationalTeamState(
                 nationName = natJ.optString("n", "مصر"),

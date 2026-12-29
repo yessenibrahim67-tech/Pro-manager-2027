@@ -195,8 +195,11 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 val withStats = StatsAwardsEngine.ensureInitial(withCareer)
                 val withPyramid = com.example.data.engine.LeaguePyramidEngine.ensurePyramid(withStats)
                 val withPhase3 = com.example.data.engine.CalendarAndDrawsEngine.ensurePhase3State(withPyramid)
-                val migrated = ValuationEngine.recalculateSavePricing(withPhase3)
-                if (migrated.inbox !== loaded.inbox ||
+                val withSeasonCal = com.example.data.engine.SeasonCalendarEngine.ensureCalendar(withPhase3)
+                val withPositions = com.example.data.engine.PositionSystemEngine.migrateSavePositions(withSeasonCal)
+                val migrated = ValuationEngine.recalculateSavePricing(withPositions)
+                if (migrated.teams !== loaded.teams ||
+                    migrated.inbox !== loaded.inbox ||
                     migrated.youthSquad !== loaded.youthSquad ||
                     migrated.worldClubs !== loaded.worldClubs ||
                     migrated.incomingOffers !== loaded.incomingOffers ||
@@ -210,6 +213,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                     migrated.squadDev !== loaded.squadDev ||
                     migrated.careerBoard !== loaded.careerBoard ||
                     migrated.statsAwards !== loaded.statsAwards ||
+                    migrated.seasonCalendar !== loaded.seasonCalendar ||
                     migrated.pricingVersion != loaded.pricingVersion
                 ) {
                     saveAsync(migrated, activeIdx)
@@ -283,10 +287,17 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         leagueFetchJob = viewModelScope.launch {
             val fetched = realApi.fetchLeagueTeams(slug)
             if (fetched.isEmpty()) {
+                val fallback = buildOfflineClubsForSlug(slug)
                 _uiState.update {
                     it.copy(
                         remoteLoading = false,
-                        remoteError = "تعذر تحميل فرق ${WorldCatalog.leagueName(slug)} دلوقتي. تأكد من الإنترنت أو جرّب دوري تاني أو دوري سريع.",
+                        remoteTeams = fallback,
+                        remoteSelectedIndex = 0,
+                        remoteError = if (fallback.isNotEmpty()) {
+                            "تعذر الاتصال الحي — تم عرض قائمة مدمجة محلية (غير مُتحقّق لموسم 2026/27)"
+                        } else {
+                            "تعذر تحميل فرق ${WorldCatalog.leagueName(slug)} دلوقتي. تأكد من الإنترنت أو جرّب دوري تاني أو دوري سريع."
+                        },
                     )
                 }
             } else {
@@ -299,6 +310,21 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
             }
+        }
+    }
+
+    private fun buildOfflineClubsForSlug(slug: String): List<RemoteTeamEntry> {
+        val norm = slug.lowercase()
+        return if (norm.startsWith("egy")) {
+            GameConstants.CLUBS.mapIndexed { idx, name ->
+                RemoteTeamEntry(id = "egy_offline_$idx", club = name, logoUrl = "")
+            }
+        } else {
+            val continent = com.example.data.engine.ContinentalFormatEngine.continentForSlug(norm)
+            com.example.data.engine.ContinentalFormatEngine.poolForContinent(continent)
+                .mapIndexed { idx, entry ->
+                    RemoteTeamEntry(id = "off_${continent}_$idx", club = entry.name, logoUrl = "")
+                }
         }
     }
 
@@ -387,6 +413,48 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                         selectedInboxId = readyState.inbox.firstOrNull()?.id,
                         selectedYouthId = readyState.youthSquad.firstOrNull()?.player?.id,
                         toastMessage = "تم بدء مسيرتك مع ${readyState.myTeam.club} في مساحة ${targetSlot + 1} — بالتوفيق يا كوتش!",
+                    )
+                }
+            } else if (entries.firstOrNull()?.id?.startsWith("egy_offline_") == true || entries.firstOrNull()?.id?.startsWith("off_") == true) {
+                val targetSlot = state.pendingTargetSlot ?: withContext(Dispatchers.IO) { saveRepo.findFirstEmptySlot() }
+                if (targetSlot == null) {
+                    _uiState.update {
+                        it.copy(
+                            isLoadingRealCareer = false,
+                            showSaveSlotsOverlay = true,
+                            toastMessage = "وصلت للحد الأقصى (9 نوادي)! احذف مساحة عشان تدرب نادي جديد.",
+                        )
+                    }
+                    return@launch
+                }
+                val chosen = entries[clubIndex]
+                val baseIdx = clubIndex % GameConstants.CLUBS.size
+                val baseGame = GameEngine.newGame(baseIdx)
+                val patchedTeams = baseGame.teams.mapIndexed { idx, team ->
+                    val entry = entries.getOrNull(idx)
+                    if (idx == baseIdx) team.copy(club = chosen.club)
+                    else if (entry != null) team.copy(club = entry.club)
+                    else team
+                }
+                val offlineReady = com.example.data.engine.SeasonCalendarEngine.ensureCalendar(
+                    baseGame.copy(
+                        teams = patchedTeams,
+                        leagueSlug = slug,
+                        leagueName = WorldCatalog.leagueName(slug),
+                    )
+                )
+                saveAsync(offlineReady, targetSlot)
+                _uiState.update {
+                    it.copy(
+                        isLoadingRealCareer = false,
+                        game = offlineReady,
+                        selectedClubIndex = offlineReady.myClubIndex,
+                        activeSlotIndex = targetSlot,
+                        pendingTargetSlot = null,
+                        currentScreen = AppScreen.HOME,
+                        selectedInboxId = offlineReady.inbox.firstOrNull()?.id,
+                        selectedYouthId = offlineReady.youthSquad.firstOrNull()?.player?.id,
+                        toastMessage = "تم بدء مسيرة محلية مع ${chosen.club} (بدون اتصال حي)",
                     )
                 }
             } else {
@@ -832,9 +900,24 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     fun setFormation(index: Int) {
         val game = _uiState.value.game ?: return
         val safeIdx = index.coerceIn(GameConstants.FORMATIONS.indices)
-        val updated = game.copy(formationIndex = safeIdx)
+        val changed = safeIdx != game.formationIndex
+        val baseUpdated = game.copy(formationIndex = safeIdx)
+        val updated = if (changed) {
+            val ensured = SquadDevelopmentEngine.ensureInitial(baseUpdated)
+            val dev = ensured.squadDev
+            if (dev != null) {
+                val droppedFam = (dev.tacticalFamiliarity - 7.5f).coerceAtLeast(38f)
+                ensured.copy(
+                    squadDev = dev.copy(
+                        tacticalFamiliarity = droppedFam,
+                        lastTrainingNote = "تغيير التشكيل إلى ${GameConstants.FORMATIONS[safeIdx].name} خفّض التأقلم التكتيكي مؤقتاً إلى ${droppedFam.toInt()}% — سيعود للنمو بالمباريات والتدريب.",
+                    )
+                )
+            } else baseUpdated
+        } else baseUpdated
         saveAsync(updated)
-        _uiState.update { it.copy(game = updated) }
+        val toast = if (changed) "تغيير التشكيل إلى ${GameConstants.FORMATIONS[safeIdx].name} (التأقلم التكتيكي تأثر مؤقتاً)" else null
+        _uiState.update { it.copy(game = updated, toastMessage = toast) }
     }
 
     fun updateTactics(transform: (TacticsConfig) -> TacticsConfig) {
@@ -1946,6 +2029,26 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(game = repaired, toastMessage = msg) }
     }
 
+    fun syncActiveLeagueFromLiveSource() {
+        val game = _uiState.value.game ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(toastMessage = "جاري مقارنة قوائم ${game.leagueName} مع المصدر الحي...") }
+            val result = realApi.syncActiveLeagueRosters(
+                state = game,
+                onProgress = { msg -> _uiState.update { it.copy(toastMessage = msg) } },
+            )
+            result.onSuccess { (updated, report) ->
+                saveAsync(updated)
+                val summary = "تمت المقارنة الحية (${report.playersBefore} ← ${report.playersAfter}): أضيف ${report.addedCount}، غادر ${report.removedCount}، مكررات مُعالَجة ${report.duplicatesResolvedCount}."
+                _uiState.update { it.copy(game = updated, toastMessage = summary) }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(toastMessage = err.message ?: "تعذر الاتصال بالمصدر الحي — بقيت القوائم المدمجة غير مُتحقّق منها.")
+                }
+            }
+        }
+    }
+
     // ---- Phase 6 FM: Club Hub, Facilities, Staff, Objectives, Job Offers ----
 
     fun setClubSubTab(tab: Int) {
@@ -2174,5 +2277,40 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 toastMessage = "تم الاستغناء عن ${player.name}",
             )
         }
+    }
+
+    // ---- Realism Steps 4 & 5: Season Calendar & Fitness/Fatigue/Sharpness ----
+
+    fun advanceCalendarDay() {
+        val game = _uiState.value.game ?: return
+        val res = com.example.data.engine.SeasonCalendarEngine.advanceDay(game)
+        saveAsync(res.state)
+        _uiState.update {
+            it.copy(
+                game = res.state,
+                toastMessage = res.stopReason,
+            )
+        }
+    }
+
+    fun postponeCalendarMatch(matchId: String) {
+        val game = _uiState.value.game ?: return
+        val (updated, msg) = com.example.data.engine.SeasonCalendarEngine.postponeMatch(game, matchId)
+        saveAsync(updated)
+        _uiState.update { it.copy(game = updated, toastMessage = msg) }
+    }
+
+    fun setPlayerTrainingIntensity(playerId: String, intensity: Int) {
+        val game = _uiState.value.game ?: return
+        val (updated, msg) = com.example.data.engine.FitnessFatigueEngine.setPlayerTrainingIntensity(game, playerId, intensity)
+        saveAsync(updated)
+        _uiState.update { it.copy(game = updated, toastMessage = msg) }
+    }
+
+    fun givePlayerRestDays(playerId: String, days: Int = 3) {
+        val game = _uiState.value.game ?: return
+        val (updated, msg) = com.example.data.engine.FitnessFatigueEngine.givePlayerRestDays(game, playerId, days)
+        saveAsync(updated)
+        _uiState.update { it.copy(game = updated, toastMessage = msg) }
     }
 }

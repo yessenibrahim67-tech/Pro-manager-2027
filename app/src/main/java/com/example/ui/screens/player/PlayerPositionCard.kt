@@ -104,6 +104,13 @@ fun PlayerPositionCard(
                 }
             }
 
+            val isUnverified = !player.positionVerifiedByUser &&
+                (player.positionReportNote == "unverified" || player.preferredFoot == "unverified")
+            val footDisplay = when (player.preferredFoot) {
+                "يمين", "شمال", "الاتنين" -> player.preferredFoot
+                else -> "غير محدد"
+            }
+
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -118,15 +125,24 @@ fun PlayerPositionCard(
                         accentColor = BroadcastCyan,
                     )
                 }
-                StatPill("قدم: ${player.preferredFoot}", accentColor = ChampionGold)
+                StatPill("قدم: $footDisplay", accentColor = if (footDisplay == "غير محدد") WarnAmber else ChampionGold)
                 StatPill("دور مقترح: $recommendedRole", accentColor = BroadcastCyan)
+                if (isUnverified) {
+                    StatPill("غير مُتحقّق", accentColor = WarnAmber)
+                }
             }
 
-            if (player.positionReportNote.isNotBlank()) {
+            if (player.positionReportNote.isNotBlank() && player.positionReportNote != "unverified") {
                 Text(
                     text = "ملاحظة التوثيق: ${player.positionReportNote}",
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary,
+                )
+            } else if (isUnverified) {
+                Text(
+                    text = "المركز الثانوي أو القدم غير متوفرة من المصدر — يمكنك تعديلها يدوياً.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = WarnAmber,
                 )
             }
 
@@ -223,9 +239,9 @@ private fun CorrectPositionDialog(
         }
     }
     var selectedFoot by remember(player.id) {
-        mutableStateOf(player.preferredFoot.ifBlank { "يمين" })
+        mutableStateOf(if (player.preferredFoot in listOf("يمين", "شمال", "الاتنين")) player.preferredFoot else "يمين")
     }
-    var note by remember(player.id) { mutableStateOf(player.positionReportNote) }
+    var note by remember(player.id) { mutableStateOf(if (player.positionReportNote == "unverified") "" else player.positionReportNote) }
 
     AlertDialog(
         onDismissRequest = onDismiss,

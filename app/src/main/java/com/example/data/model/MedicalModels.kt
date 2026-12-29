@@ -20,6 +20,28 @@ data class InjuryRecord(
     val rushedBack: Boolean = false,
     val startedRound: Int = 0,
     val costPaid: Int = 0,
+    val estimatedMinMatches: Int = matchesTotal,
+    val estimatedMaxMatches: Int = matchesTotal,
+    val uncertaintyNote: String = "",
+    val causeLabel: String = "",
+) {
+    val estimatedRangeLabel: String
+        get() = if (estimatedMinMatches >= estimatedMaxMatches) {
+            "$matchesRemaining مباريات متبقية"
+        } else {
+            "$matchesRemaining متبقية (المدى: $estimatedMinMatches–$estimatedMaxMatches)"
+        }
+}
+
+data class PreMatchMedicalItem(
+    val playerId: String,
+    val playerName: String,
+    val posCode: String,
+    val statusLabel: String, // "غائب" / "مشكوك فيه" / "مُرهق"
+    val riskPct: Int,
+    val sharpness: Int,
+    val advice: String,
+    val isUnavailable: Boolean,
 )
 
 data class PlayerHealthProfile(

@@ -298,7 +298,9 @@ object DressingRoomEngine {
             cl.copy(mood = (rawMood - cliqueUnrest * 9).coerceIn(15, 98))
         }
 
-        val cohesion = (avgFriend * 0.65 + teamMorale * 0.25 + mentoringBonus + 6 - unrestPenalty * 0.4)
+        val unadaptedCount = players.take(11).count { it.adaptationMatchesLeft > 0 }
+        val adaptationPenalty = (unadaptedCount * 1.5).roundToInt().coerceAtMost(7)
+        val cohesion = (avgFriend * 0.65 + teamMorale * 0.25 + mentoringBonus + 6 - unrestPenalty * 0.4 - adaptationPenalty)
             .roundToInt().coerceIn(20, 99)
         val atmosphere = (avgHappiness * 0.55 + teamMorale * 0.35 + cohesion * 0.1 - unrestPenalty - brokenPenalty * 0.5)
             .roundToInt().coerceIn(15, 99)
@@ -581,6 +583,7 @@ object DressingRoomEngine {
         draw: Boolean,
         roundCompleted: Int,
         random: Random = Random.Default,
+        playedPlayerIds: Set<String> = emptySet(),
     ): Pair<GameState, List<String>> {
         val ensured = ensureInitial(state, random)
         val dr = ensured.dressingRoom ?: return ensured to emptyList()
@@ -715,10 +718,34 @@ object DressingRoomEngine {
             events.add("⚠️ ${GameEngine.shortName(freshUnhappy.name)} يعترض على جلوسه على دكة البدلاء.")
         }
 
-        // 4. Gently tie team morale to win/loss + dressing room friendships
+        // 4. Grow real partnerships from shared match minutes (CB-CB, midfield, attack, nationality) & contract morale drift
         val nextFriendships = dr.friendships.map { fr ->
-            if (won) fr.copy(strength = (fr.strength + 1).coerceAtMost(99)) else fr
+            val playedTogether = fr.playerAId in playedPlayerIds && fr.playerBId in playedPlayerIds
+            val gain = (if (playedTogether) 2 else 0) + (if (won) 1 else 0)
+            if (gain > 0) fr.copy(strength = (fr.strength + gain).coerceAtMost(99)) else fr
+        }.toMutableList()
+        if (playedPlayerIds.size >= 2) {
+            val playedByGroup = players.filter { it.id in playedPlayerIds }.groupBy { it.group }
+            listOf("دفاع", "وسط", "هجوم").forEach { grp ->
+                val pair = playedByGroup[grp]?.take(2) ?: return@forEach
+                if (pair.size == 2) {
+                    val a = pair[0]
+                    val b = pair[1]
+                    val exists = nextFriendships.any {
+                        (it.playerAId == a.id && it.playerBId == b.id) || (it.playerAId == b.id && it.playerBId == a.id)
+                    }
+                    if (!exists && nextFriendships.size < 18) {
+                        nextFriendships.add(PlayerFriendship(a.id, a.name, b.id, b.name, 62, "شراكة مباريات في خط $grp"))
+                    }
+                }
+            }
         }
+        // Subtle morale reaction to expiring contract for key players
+        players = players.map { p ->
+            if (p.contractYears <= 1 && p.rating >= 74 && p.happiness > 45 && random.nextDouble() < 0.14) {
+                p.copy(happiness = (p.happiness - 2).coerceAtLeast(30))
+            } else p
+        }.toMutableList()
         val agedUnrest = nextUnrest.map { if (!it.resolved) it.copy(roundsActive = it.roundsActive + 1) else it }.take(12)
         val nextTeams = ensured.teams.mapIndexed { idx, t -> if (idx == ensured.myClubIndex) t.copy(players = players) else t }
         val updatedDr = recalcMetrics(

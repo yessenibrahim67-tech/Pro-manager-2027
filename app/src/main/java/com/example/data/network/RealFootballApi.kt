@@ -3,9 +3,13 @@ package com.example.data.network
 import com.example.data.engine.AfricanLeaguesData
 import com.example.data.engine.GameConstants
 import com.example.data.engine.GameEngine
+import com.example.data.engine.PositionSystemEngine
 import com.example.data.engine.RemoteTeamEntry
+import com.example.data.engine.SquadAuditEngine
 import com.example.data.engine.WorldCatalog
+import com.example.data.model.DataSourceTag
 import com.example.data.model.GameState
+import com.example.data.model.LeagueSquadComparisonReport
 import com.example.data.model.Player
 import com.example.data.model.TacticsConfig
 import com.example.data.model.Team
@@ -178,8 +182,9 @@ class RealFootballApi {
                 val footText = info.optString("foot").lowercase()
                 val footAr = when {
                     "left" in footText -> "شمال"
+                    "right" in footText -> "يمين"
                     "both" in footText -> "الاتنين"
-                    else -> "يمين"
+                    else -> ""
                 }
                 JSONObject().apply {
                     put("displayName", p.optString("name", "لاعب"))
@@ -231,7 +236,7 @@ class RealFootballApi {
             put("nationality", a.optString("citizenship", "دولي").ifBlank { "دولي" })
             put("shirtNumber", a.optString("jersey").toIntOrNull() ?: 0)
             put("heightCm", if (heightCm in 140..220) heightCm else 0)
-            put("foot", "يمين")
+            put("foot", "")
         }
     }
 
@@ -249,8 +254,35 @@ class RealFootballApi {
             val detail = a.optString("detail", "")
             val seed = abs((name + seedKey).hashCode())
             val rng = Random(seed)
-            val defaultCodes = GameConstants.GROUP_POS[group] ?: listOf("CM")
-            val posCode = WorldCatalog.roleCodeFromDetail(detail).ifBlank { defaultCodes[seed % defaultCodes.size] }
+            val verified = com.example.data.engine.VerifiedPositionsCatalog.lookup(name)
+            val apiDetailCode = WorldCatalog.roleCodeFromDetail(detail)
+            val neutralFallback = when (group) {
+                "حارس" -> "GK"
+                "دفاع" -> "CB"
+                "وسط" -> "CM"
+                else -> "ST"
+            }
+            val posCode = PositionSystemEngine.normalizePosCode(
+                verified?.primaryPos ?: apiDetailCode.ifBlank { neutralFallback }
+            )
+            val secondaryPositions = verified?.secondaryPos
+                ?.map { PositionSystemEngine.normalizePosCode(it) }
+                ?.filter { it != posCode && (posCode == "GK" || it != "GK") }
+                ?.distinct()
+                .orEmpty()
+            val canonicalGroup = PositionSystemEngine.groupForPosCode(posCode)
+            val apiFoot = a.optString("foot", "").trim()
+            val footResolved = verified?.preferredFoot
+                ?: apiFoot.ifBlank { "unverified" }
+            val reportNote = when {
+                verified != null -> verified.sourceNote
+                apiDetailCode.isBlank() || apiFoot.isBlank() -> "unverified"
+                else -> ""
+            }
+            val initFamMap = buildMap {
+                put(posCode, 100)
+                secondaryPositions.forEach { put(it, 88) }
+            }
             val age = a.optInt("age", rng.nextInt(18, 32)).coerceIn(16, 42)
             val valM = a.optDouble("valueMillions", 0.0)
             val star = WorldCatalog.starRating(name)
@@ -272,7 +304,7 @@ class RealFootballApi {
                 Player(
                     id = UUID.nameUUIDFromBytes("$seedKey-$name-$idx".toByteArray()).toString(),
                     name = name,
-                    group = group,
+                    group = canonicalGroup,
                     posCode = posCode,
                     rating = rating,
                     age = age,
@@ -280,7 +312,7 @@ class RealFootballApi {
                     contractYears = rng.nextInt(1, 5),
                     form = 6.5f,
                     shirtNumber = shirt,
-                    preferredFoot = a.optString("foot", if (seed % 4 == 0) "شمال" else "يمين"),
+                    preferredFoot = footResolved,
                     heightCm = heightCm,
                     weightKg = weightKg,
                     trait = GameConstants.TRAITS[seed % GameConstants.TRAITS.size],
@@ -290,21 +322,22 @@ class RealFootballApi {
                     marketValueMillions = valM,
                     potential = potential,
                     attributes = attributes,
+                    dataSource = DataSourceTag.REAL,
+                    isRealPlayer = true,
+                    secondaryPosCodes = secondaryPositions,
+                    positionFamiliarityMap = initFamMap,
+                    positionReportNote = reportNote,
                 )
             )
         }
 
-        pool.sortByDescending { it.rating }
-        val squad = mutableListOf<Player>()
-        for (pos in GameConstants.DEFAULT_POSITIONS.take(11)) {
-            val pickIdx = pool.indexOfFirst { it.group == pos }.takeIf { it >= 0 } ?: 0
-            if (pool.isNotEmpty()) {
-                squad.add(pool.removeAt(pickIdx))
-            }
-        }
+        // Deduplicate by normalized name + posCode within club and pick balanced starting XI by real positions
+        val dedupedPool = pool.distinctBy { "${it.name.trim().lowercase()}|${it.posCode}" }
+            .sortedByDescending { it.rating }
+        val tempTeam = com.example.data.model.Team(id = -1, club = seedKey, colorHex = 0L, players = dedupedPool)
+        val ordered = PositionSystemEngine.bestBalancedLineup(tempTeam, formationIndex = 0)
         // Keep full real roster depth (up to 40 players — starters, bench, rotation & real U21s)
-        squad.addAll(pool.take(29))
-        return squad
+        return SquadAuditEngine.ensureUniqueShirtNumbers(ordered.take(40)).first
     }
 
     private fun padSquadToRealisticDepth(
@@ -461,6 +494,57 @@ class RealFootballApi {
             leagueName = leagueTitle,
         )
         GameEngine.assignObjective(state)
+    }
+
+    /**
+     * Fetches official/live rosters for the active league and compares every club:
+     * adds missing players, removes departed ones, keeps active loans & manual position fixes,
+     * enforces one club per player & unique shirts, and persists an honest before/after report.
+     */
+    suspend fun syncActiveLeagueRosters(
+        state: GameState,
+        dateChecked: String = SquadAuditEngine.DEFAULT_DATE_CHECKED,
+        onProgress: (String) -> Unit = {},
+    ): Result<Pair<GameState, LeagueSquadComparisonReport>> = coroutineScope {
+        runCatching {
+            val slug = state.leagueSlug.ifBlank { "egy.1" }
+            onProgress("جاري جلب قائمة أندية ${state.leagueName}...")
+            val remoteTeams = fetchLeagueTeams(slug).filterNot { it.id.startsWith("af:") }
+            require(remoteTeams.isNotEmpty()) {
+                "تعذر الوصول لمصدر قوائم رسمي حيّ للدوري حالياً — تبقى البيانات مدمجة وغير مُتحقّق منها."
+            }
+            val baseRating = WorldCatalog.leagueBaseRating(slug)
+            val fetchedByClub = mutableMapOf<String, List<Player>>()
+            remoteTeams.chunked(4).forEach { batch ->
+                val jobs = batch.map { entry ->
+                    async(Dispatchers.IO) {
+                        val clubBase = AfricanLeaguesData.getClubRating(slug, entry.club)
+                            ?: WorldCatalog.clubBaseRating(entry.club, baseRating)
+                        val raw = fetchRosterRaw(slug, entry.id)
+                        entry.club to buildSquad(raw, clubBase, "$slug-${entry.id}")
+                    }
+                }
+                jobs.awaitAll().forEach { (clubName, squad) ->
+                    if (squad.isNotEmpty()) fetchedByClub[clubName] = squad
+                }
+            }
+            require(fetchedByClub.isNotEmpty()) {
+                "لم يتم استرجاع قوائم لاعبين صالحة من المصدر الحي."
+            }
+            onProgress("جاري مقارنة القوائم وتطبيق الفروقات...")
+            val sourceLabel = if (remoteTeams.any { it.id.startsWith("tm:") }) {
+                "Transfermarkt API + ESPN (مقارنة حية)"
+            } else {
+                "ESPN API (مقارنة حية)"
+            }
+            SquadAuditEngine.compareAndApplyLeagueSync(
+                state = state,
+                leagueSlug = slug,
+                fetchedByClubName = fetchedByClub,
+                sourceLabel = sourceLabel,
+                dateChecked = dateChecked,
+            )
+        }
     }
 
     /**
