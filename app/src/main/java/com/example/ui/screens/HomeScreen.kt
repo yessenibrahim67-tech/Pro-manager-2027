@@ -97,6 +97,7 @@ fun HomeScreen(
     onOpenClubProfile: (String) -> Unit = {},
     onOpenCompetitionProfile: (String) -> Unit = {},
     onOpenMyPlayer: (Int) -> Unit = {},
+    onOpenHolidayMode: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     if (game.isFired) {
@@ -356,6 +357,22 @@ fun HomeScreen(
                                             maxLines = 1,
                                         )
                                     }
+                                }
+
+                                OutlinedButton(
+                                    onClick = onOpenHolidayMode,
+                                    border = androidx.compose.foundation.BorderStroke(1.dp, BroadcastCyan.copy(alpha = 0.7f)),
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .height(52.dp)
+                                        .testTag("open_holiday_mode_btn"),
+                                ) {
+                                    Text(
+                                        text = "إجازة",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = BroadcastCyan,
+                                        maxLines = 1,
+                                    )
                                 }
                             }
                         }

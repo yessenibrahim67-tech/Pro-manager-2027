@@ -321,6 +321,7 @@ fun YouthAcademyScreen(
             )
             1 -> LoansTab(
                 loans = loans,
+                inboundLoans = game.inboundLoans,
                 onRecall = onRecallLoan,
                 modifier = Modifier.weight(1f),
             )
@@ -653,10 +654,11 @@ private fun YouthSquadTab(
 @Composable
 private fun LoansTab(
     loans: List<LoanedPlayer>,
+    inboundLoans: List<com.example.data.model.InboundLoanContract> = emptyList(),
     onRecall: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    if (loans.isEmpty()) {
+    if (loans.isEmpty() && inboundLoans.isEmpty()) {
         TacticalCard(modifier = modifier.fillMaxWidth()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -669,70 +671,152 @@ private fun LoansTab(
         return
     }
 
+    val summary = remember(loans) { com.example.data.engine.LoanAndRegistrationEngine.loanSummaryStats(loans) }
+
     TacticalCard(
         containerColor = MidnightPitch.copy(alpha = 0.90f),
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().testTag("loan_watch_panel"),
     ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            item(key = "loan_watch_summary") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    StatPill("معارون للخارج: ${summary.first}", accentColor = BroadcastCyan)
+                    StatPill(
+                        text = if (summary.first > 0) "متوسط التقييم: ${String.format("%.1f", summary.second)}" else "متوسط التقييم: -",
+                        accentColor = ChampionGold,
+                    )
+                    StatPill("تطور كلي: +${summary.third}", accentColor = PitchEmerald)
+                    if (inboundLoans.isNotEmpty()) {
+                        StatPill("معارون إلينا: ${inboundLoans.size}", accentColor = WarnAmber)
+                    }
+                }
+            }
+
             items(loans, key = { it.player.id }) { loan ->
                 val p = loan.player
                 val growth = p.rating - loan.startingRating
                 val donePct = (((loan.totalMatches - loan.matchesRemaining).toFloat() / loan.totalMatches.coerceAtLeast(1)) * 100).toInt()
+                val recColor = when (loan.recommendation) {
+                    com.example.data.model.LoanCoachRecommendation.READY_FIRST_TEAM -> PitchEmerald
+                    com.example.data.model.LoanCoachRecommendation.RECALL_NOW -> WarnAmber
+                    com.example.data.model.LoanCoachRecommendation.MONITOR -> ChampionGold
+                    com.example.data.model.LoanCoachRecommendation.KEEP_ON_LOAN -> BroadcastCyan
+                }
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = CardSurface,
-                    border = BorderStroke(1.dp, CardStroke),
-                    modifier = Modifier.fillMaxWidth(),
+                    border = BorderStroke(1.dp, recColor.copy(alpha = 0.4f)),
+                    modifier = Modifier.fillMaxWidth().testTag("loan_card_${p.id}"),
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier.fillMaxWidth().padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        PlayerAvatar(name = p.name, photoUrl = p.photoUrl, size = 44.dp, accentColor = BroadcastCyan)
-                        Column(modifier = Modifier.weight(1.3f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text(p.name, style = MaterialTheme.typography.titleSmall, color = Color.White)
-                                StatPill(if (loan.fromYouth) "ناشئ" else "الفريق الأول", if (loan.fromYouth) PitchEmerald else ChampionGold)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            PlayerAvatar(name = p.name, photoUrl = p.photoUrl, size = 44.dp, accentColor = BroadcastCyan)
+                            Column(modifier = Modifier.weight(1.3f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(p.name, style = MaterialTheme.typography.titleSmall, color = Color.White)
+                                    StatPill(if (loan.fromYouth) "ناشئ" else "الفريق الأول", if (loan.fromYouth) PitchEmerald else ChampionGold)
+                                    StatPill(loan.recommendation.labelAr, recColor)
+                                }
+                                Text(
+                                    text = "مُعار إلى: ${loan.destinationClub} • ${p.posCode} • ${p.age} سنة • مقابل +${loan.feeReceived}م",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary,
+                                )
                             }
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = "القوة: ${loan.startingRating} → ${p.rating}",
+                                        fontFamily = ReadexProFontFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.sp,
+                                        color = if (growth > 0) PitchEmerald else TextPrimary,
+                                    )
+                                    if (growth > 0) {
+                                        Text("+$growth", color = PitchEmerald, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                                    }
+                                }
+                                ThinProgressBar(
+                                    label = "متبقي ${loan.matchesRemaining} من ${loan.totalMatches} ماتش",
+                                    value = donePct,
+                                    accentColor = BroadcastCyan,
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = { onRecall(p.id) },
+                                border = BorderStroke(1.dp, WarnAmber),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = WarnAmber),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.height(48.dp).testTag("recall_loan_${p.id}"),
+                            ) {
+                                Icon(Icons.Default.Undo, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("استرجاع", style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+
+                        // Loan Watch report row
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            StatPill("مشاركات: ${loan.appearances}", BroadcastCyan)
+                            StatPill("أهداف: ${loan.goals} • صناعة: ${loan.assists}", PitchEmerald)
+                            StatPill("تقييم: ${String.format("%.1f", loan.avgRating)} (${loan.formLabel})", ChampionGold)
+                        }
+                        if (loan.lastReportText.isNotBlank()) {
                             Text(
-                                text = "مُعار إلى: ${loan.destinationClub} • ${p.posCode} • ${p.age} سنة • مقابل +${loan.feeReceived}م",
-                                style = MaterialTheme.typography.bodySmall,
+                                text = "تقرير المتابعة: ${loan.lastReportText}",
+                                fontSize = 11.sp,
                                 color = TextSecondary,
                             )
                         }
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    text = "القوة: ${loan.startingRating} → ${p.rating}",
-                                    fontFamily = ReadexProFontFamily,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 12.sp,
-                                    color = if (growth > 0) PitchEmerald else TextPrimary,
-                                )
-                                if (growth > 0) {
-                                    Text("+$growth", color = PitchEmerald, fontWeight = FontWeight.Bold, fontSize = 11.sp)
-                                }
-                            }
-                            ThinProgressBar(
-                                label = "متبقي ${loan.matchesRemaining} من ${loan.totalMatches} ماتش",
-                                value = donePct,
-                                accentColor = BroadcastCyan,
-                            )
-                        }
-                        OutlinedButton(
-                            onClick = { onRecall(p.id) },
-                            border = BorderStroke(1.dp, WarnAmber),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = WarnAmber),
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.height(48.dp).testTag("recall_loan_${p.id}"),
+                    }
+                }
+            }
+
+            if (inboundLoans.isNotEmpty()) {
+                item(key = "inbound_loans_header") {
+                    Text(
+                        text = "اللاعبون المعارون إلى نادينا (${inboundLoans.size})",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = ChampionGold,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
+                }
+                items(inboundLoans, key = { "in_${it.player.id}" }) { inLoan ->
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = CardSurface.copy(alpha = 0.85f),
+                        border = BorderStroke(1.dp, ChampionGold.copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Icon(Icons.Default.Undo, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("استرجاع", style = MaterialTheme.typography.labelMedium)
+                            Column {
+                                Text("${inLoan.player.name} (${inLoan.player.posCode})", style = MaterialTheme.typography.titleSmall, color = Color.White)
+                                Text("من ${inLoan.parentClubName} • متبقي ${inLoan.matchesRemaining} مباراة • راتب ${inLoan.wageSplitPct}%", fontSize = 11.sp, color = TextSecondary)
+                            }
+                            StatPill("قوة ${inLoan.player.rating}", ChampionGold)
                         }
                     }
                 }

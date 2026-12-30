@@ -254,7 +254,7 @@ fun LivePitchStage(
             val onPitchAway = session.liveAwayPlayers.filter { it.isOnPitch && !it.redCard }
 
             onPitchHome.forEach { p ->
-                val spot = homeSpots.getOrElse(p.slotIndex.coerceIn(0, 10)) { homeSpots.first() }
+                val spot = homeSpots.getOrElse(p.slotIndex.coerceIn(0, 10)) { homeSpots.firstOrNull() ?: return@forEach }
                 val isGk = p.slotIndex == 0 || p.group == "حارس"
                 // Map vertical spot (GK=0.88 -> 0.06 left, ST=0.12 -> 0.78 right)
                 val baseX = if (isGk) 0.055f else ((1f - spot.y) * 0.80f + 0.04f + homeMentalityShift + homePressShift + ballPullX).coerceIn(0.11f, 0.88f)
@@ -279,7 +279,7 @@ fun LivePitchStage(
             }
 
             onPitchAway.forEach { p ->
-                val spot = awaySpots.getOrElse(p.slotIndex.coerceIn(0, 10)) { awaySpots.first() }
+                val spot = awaySpots.getOrElse(p.slotIndex.coerceIn(0, 10)) { awaySpots.firstOrNull() ?: return@forEach }
                 val isGk = p.slotIndex == 0 || p.group == "حارس"
                 // Away attacks LEFT (GK on right x=0.945)
                 val baseX = if (isGk) 0.945f else (spot.y * 0.80f + 0.14f - awayMentalityShift - awayPressShift + ballPullX).coerceIn(0.12f, 0.89f)

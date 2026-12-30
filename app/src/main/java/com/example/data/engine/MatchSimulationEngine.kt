@@ -680,7 +680,7 @@ object MatchSimulationEngine {
             fromY = session.ambientBallY,
         )
 
-        val updatedSession = workingSession.copy(
+        val baseUpdatedSession = workingSession.copy(
             currentMinute = nextMin,
             stoppageMinutes = nextStoppage,
             stoppageElapsed = nextStoppageElapsed,
@@ -700,6 +700,17 @@ object MatchSimulationEngine {
             feed = if (feedItems.isNotEmpty()) feedItems + session.feed else session.feed,
             quietMinutesSinceHighlight = quiet,
         )
+
+        val (plannedSession, planEvents) = AssistantAndPlanEngine.applyMatchPlans(
+            session = baseUpdatedSession,
+            currentMinute = nextMin,
+            stoppageMinute = nextStoppageElapsed,
+        )
+        val updatedSession = if (planEvents.isNotEmpty()) {
+            plannedSession.copy(feed = planEvents + plannedSession.feed)
+        } else {
+            plannedSession
+        }
 
         if (shouldSpawnHighlight) {
             val highlight = buildHighlight(updatedSession, ballSide, nextMin, nextStoppageElapsed, random)
@@ -756,6 +767,11 @@ object MatchSimulationEngine {
             val fwd = list.filter { it.group == "هجوم" }
             if (fwd.isNotEmpty() && random.nextDouble() < 0.62) fwd.random(random) else list.random(random)
         }
+        val isOpponentAttacking = attackingSide != session.mySideIndex
+        val oppFoulExtra = if (isOpponentAttacking) {
+            AssistantAndPlanEngine.oppositionFoulBonus(session.activeOppositionInstructions, shooter.name)
+        } else 0.0
+        val adjustedFoulProb = foulProb + oppFoulExtra
         val passer = atkPlayers.filter { it.playerId != shooter.playerId && it.group != "حارس" }
             .randomOrNull(random) ?: shooter
         val keeper = defPlayers.firstOrNull { it.group == "حارس" } ?: defPlayers.first()
@@ -818,7 +834,7 @@ object MatchSimulationEngine {
         }
 
         // Foul & Yellow/Red card highlight (scaled by referee strictness & weather)
-        val effFoulProb = foulProb * 1.65 * weather.foulMult * referee.foulMult
+        val effFoulProb = adjustedFoulProb * 1.65 * weather.foulMult * referee.foulMult
         if (eventRoll < injuryChance + effFoulProb) {
             val defSide = 1 - attackingSide
             val isHard = defender.trait == "عصبي" || myHighPress || random.nextDouble() < 0.25
@@ -947,7 +963,10 @@ object MatchSimulationEngine {
         val gkSaveFactor = ((keeper.baseRating - 58) / 80.0).coerceIn(0.0, 0.35)
         val envFactor = weather.xgMult * pitch.xgMult * crowdBoost
 
-        val finalXg = (baseXg * tacFactor * envFactor * (0.78 + 0.42 * strengthRatio) * staminaAdj * (1.0 + talkAdj))
+        val oppInstrXgMult = if (isOpponentAttacking) {
+            AssistantAndPlanEngine.oppositionXgMultiplier(session.activeOppositionInstructions, shooter.name)
+        } else 1.0
+        val finalXg = (baseXg * tacFactor * envFactor * oppInstrXgMult * (0.78 + 0.42 * strengthRatio) * staminaAdj * (1.0 + talkAdj))
             .coerceIn(0.04, if (chanceType == 4) 0.80 else 0.60)
         val rawScoreProb = if (chanceType == 4) {
             (0.76 + (shooterQuality - 0.5) * 0.16 - gkSaveFactor * 0.25).coerceIn(0.55, 0.88)

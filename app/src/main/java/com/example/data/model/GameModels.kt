@@ -195,6 +195,14 @@ data class LoanedPlayer(
     val feeReceived: Int = 0,
     val fromYouth: Boolean = true,
     val startingRating: Int = player.rating,
+    // Phase 1 Item #7: Loan Watch performance tracking (backward-compatible defaults)
+    val appearances: Int = 0,
+    val goals: Int = 0,
+    val assists: Int = 0,
+    val avgRating: Float = 6.5f,
+    val lastReportText: String = "",
+    val formLabel: String = "مستقر",
+    val recommendation: LoanCoachRecommendation = LoanCoachRecommendation.KEEP_ON_LOAN,
 )
 
 enum class TransferWindowStatus(val label: String) {
@@ -679,6 +687,10 @@ data class CareerSlotMeta(
     val trust: Int = 60,
     val trophiesCount: Int = 0,
     val lastSavedAt: Long = 0L,
+    val managerName: String = "",
+    val leaguePosition: Int = 0,
+    val dateLabel: String = "",
+    val activeCountryCodes: List<String> = emptyList(),
 )
 
 data class GameState(
@@ -772,6 +784,16 @@ data class GameState(
     val squadAuditReports: List<LeagueSquadComparisonReport> = emptyList(),
     // Realism Step 4: Realistic day-by-day season calendar with breaks, windows & >= 2 rest days
     val seasonCalendar: SeasonCalendarState? = null,
+    // Phase 1 Items #2, #3, #4: Assistant delegation, Opposition instructions & Match plans
+    val delegation: DelegationSettings = DelegationSettings(),
+    val oppositionInstructions: List<OppositionInstruction> = emptyList(),
+    val matchPlans: List<MatchPlanRule> = emptyList(),
+    // Phase 1 Items #5, #6, #8, #9: Club Vision, Staff Meetings, Work Permits & Holiday Mode
+    val clubVision: ClubVisionState? = null,
+    val staffMeetings: StaffMeetingState? = null,
+    val workPermits: Map<String, WorkPermitStatus> = emptyMap(),
+    val holidayConfig: HolidayConfig = HolidayConfig(),
+    val lastHolidayReport: HolidayReport? = null,
 ) {
     val myTeam: Team get() = teams[myClubIndex.coerceIn(teams.indices)]
     val totalRounds: Int get() = (teams.size - 1) * 2
@@ -1221,6 +1243,10 @@ data class LiveMatchSession(
     val postMatchAnalysis: List<String> = emptyList(),
     val fanReactionText: String = "",
     val otherRoundHighlights: List<String> = emptyList(),
+    // Phase 1 Items #3 & #4 active tactical modifiers inside live match
+    val activeOppositionInstructions: List<OppositionInstruction> = emptyList(),
+    val activeMatchPlans: List<MatchPlanRule> = emptyList(),
+    val triggeredPlanIds: Set<String> = emptySet(),
 ) {
     val myLivePlayers: List<LivePlayerState>
         get() = if (mySideIndex == 0) liveHomePlayers else liveAwayPlayers

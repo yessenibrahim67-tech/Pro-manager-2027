@@ -152,8 +152,9 @@ fun TouchlineShoutsBar(
             }
         }
 
-        AnimatedVisibility(visible = session.lastShoutSummary != null && (session.currentMinute - (session.lastShoutSummary?.minute ?: 0)) <= 6) {
-            session.lastShoutSummary?.let { summary ->
+        val lastShout = session.lastShoutSummary
+        AnimatedVisibility(visible = lastShout != null && (session.currentMinute - lastShout.minute) <= 6) {
+            lastShout?.let { summary ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1060,10 +1061,12 @@ fun LiveSubstitutionDialog(
             }
         },
         confirmButton = {
-            if (session.canOpenSubWindow && selectedOutId != null && selectedInId != null) {
+            val outId = selectedOutId
+            val inId = selectedInId
+            if (session.canOpenSubWindow && outId != null && inId != null) {
                 Button(
                     onClick = {
-                        onMakeSub(selectedOutId!!, selectedInId!!)
+                        onMakeSub(outId, inId)
                         selectedOutId = null
                         selectedInId = null
                     },

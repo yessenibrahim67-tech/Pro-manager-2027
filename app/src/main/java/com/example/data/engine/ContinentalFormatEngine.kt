@@ -129,10 +129,32 @@ object ContinentalFormatEngine {
         ContinentClubEntry("ديبورتيفو تاشيرا", "VEN", 71),
     )
 
+    val NORTH_AMERICA_CLUBS: List<ContinentClubEntry> = listOf(
+        ContinentClubEntry("كلوب أمريكا", "MEX", 78), ContinentClubEntry("مونتيري", "MEX", 77),
+        ContinentClubEntry("تيغريس أونال", "MEX", 77), ContinentClubEntry("كروز أزول", "MEX", 76),
+        ContinentClubEntry("تولوكا", "MEX", 75), ContinentClubEntry("باتشوكا", "MEX", 74),
+        ContinentClubEntry("تشيفاس غوادالاخارا", "MEX", 74), ContinentClubEntry("بوماس أونام", "MEX", 74),
+        ContinentClubEntry("إنتر ميامي", "USA", 76), ContinentClubEntry("لوس أنجلوس إف سي", "USA", 76),
+        ContinentClubEntry("كولومبوس كرو", "USA", 76), ContinentClubEntry("لوس أنجلوس غالاكسي", "USA", 75),
+        ContinentClubEntry("سياتل ساوندرز", "USA", 74), ContinentClubEntry("سينسيناتي", "USA", 74),
+        ContinentClubEntry("فانكوفر وايتكابس", "CAN", 72), ContinentClubEntry("تورونتو إف سي", "CAN", 71),
+        ContinentClubEntry("ديبورتيفو سابريسا", "CRC", 71), ContinentClubEntry("ألاخويلينسي", "CRC", 70),
+        ContinentClubEntry("أوليمبيا الهندوراسي", "HON", 69), ContinentClubEntry("مونتاجوا", "HON", 68),
+    )
+
     fun continentForSlug(slug: String): String = when {
         slug in WorldCatalog.CLUB_LEAGUES["أوروبا"].orEmpty() || slug.startsWith("uefa.") -> "EUROPE"
         slug in WorldCatalog.CLUB_LEAGUES["آسيا"].orEmpty() || slug.startsWith("afc.") -> "ASIA"
         slug in WorldCatalog.CLUB_LEAGUES["أمريكا الجنوبية"].orEmpty() || slug.startsWith("conmebol.") -> "SOUTH_AMERICA"
+        slug in WorldCatalog.CLUB_LEAGUES["أمريكا الشمالية"].orEmpty() || slug.startsWith("concacaf.") ||
+            slug.startsWith("mex") || slug.startsWith("usa") || slug.startsWith("can") -> "NORTH_AMERICA"
+        slug.startsWith("eng") || slug.startsWith("esp") || slug.startsWith("ger") ||
+            slug.startsWith("ita") || slug.startsWith("fra") || slug.startsWith("ned") ||
+            slug.startsWith("por") -> "EUROPE"
+        slug.startsWith("ksa") || slug.startsWith("qat") || slug.startsWith("uae") ||
+            slug.startsWith("jpn") || slug.startsWith("kor") -> "ASIA"
+        slug.startsWith("bra") || slug.startsWith("arg") || slug.startsWith("col") ||
+            slug.startsWith("uru") || slug.startsWith("chi") -> "SOUTH_AMERICA"
         else -> "AFRICA"
     }
 
@@ -147,6 +169,7 @@ object ContinentalFormatEngine {
             2 -> FormatSpec("كوبا سود أمريكانا", "SOUTH_AMERICA", "GROUPS_32", 32, 4, 6, 6, twoLegFinal = false)
             else -> FormatSpec("كوبا ليبرتادوريس", "SOUTH_AMERICA", "GROUPS_32", 32, 4, 6, 6, twoLegFinal = false)
         }
+        "NORTH_AMERICA" -> FormatSpec("كأس أبطال الكونكاكاف", "NORTH_AMERICA", "GROUPS_16", 16, 4, 6, 6, twoLegFinal = true)
         else -> when (tierCode) {
             2 -> FormatSpec("كأس الكونفدرالية الأفريقية", "AFRICA", "GROUPS_16", 16, 4, 6, 6, twoLegFinal = true)
             else -> FormatSpec("دوري أبطال أفريقيا", "AFRICA", "GROUPS_16", 16, 4, 6, 6, twoLegFinal = true)
@@ -162,12 +185,14 @@ object ContinentalFormatEngine {
             }
             "ASIA" -> ASIA_CLUBS
             "SOUTH_AMERICA" -> SOUTH_AMERICA_CLUBS
+            "NORTH_AMERICA" -> NORTH_AMERICA_CLUBS
             else -> AFRICA_CLUBS
         }
         return if (base.size >= 16) base else when (continentCode) {
             "EUROPE" -> EUROPE_CLUBS
             "ASIA" -> ASIA_CLUBS
             "SOUTH_AMERICA" -> SOUTH_AMERICA_CLUBS
+            "NORTH_AMERICA" -> NORTH_AMERICA_CLUBS
             else -> AFRICA_CLUBS
         }
     }
@@ -188,6 +213,8 @@ object ContinentalFormatEngine {
         slug.startsWith("ksa") -> "KSA"
         slug.startsWith("bra") -> "BRA"
         slug.startsWith("arg") -> "ARG"
+        slug.startsWith("mex") -> "MEX"
+        slug.startsWith("usa") -> "USA"
         else -> "INT"
     }
 
@@ -196,6 +223,7 @@ object ContinentalFormatEngine {
             "EUROPE" -> "أوروبا فقط"
             "ASIA" -> "آسيا فقط"
             "SOUTH_AMERICA" -> "أمريكا الجنوبية فقط"
+            "NORTH_AMERICA" -> "أمريكا الشمالية فقط"
             else -> "أفريقيا فقط"
         }
         add("أندية قارة واحدة: $continentAr (${spec.totalClubs} نادياً)")
@@ -228,21 +256,31 @@ object ContinentalFormatEngine {
         val spec = formatSpecFor(state.leagueSlug, qualificationTier.coerceIn(1, 3))
         val myClub = state.myTeam.club
         val myCountry = countryCodeForLeague(state.leagueSlug)
-        val rawPool = poolForContinent(spec.continentCode, qualificationTier.coerceIn(1, 3))
+        val expectedConfed = ConfederationGuard.confederationForContinentKey(spec.continentCode)
+        val rawPool = ConfederationGuard.filterEligibleEntries(
+            expectedConfed,
+            poolForContinent(spec.continentCode, qualificationTier.coerceIn(1, 3)),
+        )
 
         val clubs = mutableListOf<ContinentClubEntry>()
-        clubs.add(ContinentClubEntry(myClub, myCountry, GameEngine.strength(state.myTeam, state).toInt().coerceIn(55, 92)))
+        if (ConfederationGuard.isCountryEligibleFor(myCountry, expectedConfed)) {
+            clubs.add(ContinentClubEntry(myClub, myCountry, GameEngine.strength(state.myTeam, state).toInt().coerceIn(55, 92)))
+        }
         for (entry in rawPool) {
             if (clubs.size >= spec.totalClubs) break
             if (entry.name != myClub && clubs.none { it.name == entry.name }) clubs.add(entry)
         }
         // Fallback fill from same continent pool ONLY if needed (never cross-continent)
-        val fullContinentPool = when (spec.continentCode) {
-            "EUROPE" -> EUROPE_CLUBS
-            "ASIA" -> ASIA_CLUBS
-            "SOUTH_AMERICA" -> SOUTH_AMERICA_CLUBS
-            else -> AFRICA_CLUBS
-        }
+        val fullContinentPool = ConfederationGuard.filterEligibleEntries(
+            expectedConfed,
+            when (spec.continentCode) {
+                "EUROPE" -> EUROPE_CLUBS
+                "ASIA" -> ASIA_CLUBS
+                "SOUTH_AMERICA" -> SOUTH_AMERICA_CLUBS
+                "NORTH_AMERICA" -> NORTH_AMERICA_CLUBS
+                else -> AFRICA_CLUBS
+            },
+        )
         for (entry in fullContinentPool) {
             if (clubs.size >= spec.totalClubs) break
             if (entry.name != myClub && clubs.none { it.name == entry.name }) clubs.add(entry)
@@ -795,6 +833,7 @@ object ContinentalFormatEngine {
             "EUROPE" -> EUROPE_CLUBS
             "ASIA" -> ASIA_CLUBS
             "SOUTH_AMERICA" -> SOUTH_AMERICA_CLUBS
+            "NORTH_AMERICA" -> NORTH_AMERICA_CLUBS
             else -> AFRICA_CLUBS
         }
         return pool.any { it.name == clubName }

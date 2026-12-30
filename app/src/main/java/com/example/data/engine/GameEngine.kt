@@ -227,7 +227,7 @@ object GameEngine {
         val starters = team.players.take(11)
         if (starters.isEmpty()) return 60.0
         val isMyTeam = state != null && team.id == state.myTeam.id
-        val formationIdx = if (isMyTeam) state?.formationIndex ?: 0 else 0
+        val formationIdx = if (isMyTeam) state.formationIndex else 0
         val slotCodes = PositionSystemEngine.slotPosCodesForFormation(formationIdx)
         // AI opponents pick a balanced position-aware XI implicitly when evaluated
         val effectiveStarters = if (!isMyTeam && team.players.size >= 11) {
@@ -246,7 +246,7 @@ object GameEngine {
                 (if (p.outMatches > 0) 0.5 else 1.0) *
                 (1.0 + (p.form - 6.5) * 0.025)
         }
-        if (isMyTeam && state != null) {
+        if (isMyTeam) {
             total *= 0.94 + state.morale / 1000.0
             if (effectiveStarters.any { it.name == state.captainName && state.captainName.isNotEmpty() }) {
                 total *= 1.01
@@ -524,9 +524,12 @@ object GameEngine {
             homeBaseCaptainName = if (mySide == 0) cleanState.captainName else "",
             awayBaseCaptainName = if (mySide == 1) cleanState.captainName else "",
             atmosphere = atmosphere,
-            preMatchPressQuestions = prePress,
+            preMatchPressQuestions = if (cleanState.delegation.pressToAssistant) emptyList() else prePress,
+            preMatchTalkApplied = if (cleanState.delegation.pressToAssistant) "تولى المساعد المؤتمر الصحفي بتصريح متوازن." else "",
             liveTempoIndex = initialTempo,
             liveWidthIndex = initialWidth,
+            activeOppositionInstructions = cleanState.oppositionInstructions,
+            activeMatchPlans = AssistantAndPlanEngine.effectivePlans(cleanState),
         )
         return cleanState to session
     }
@@ -1104,8 +1107,9 @@ object GameEngine {
             roundCompleted = nextRoundNum,
             random = random,
         )
-        val nextState = statsState.copy(
-            news = (statsNews + careerNews + pyramidNews + medicalNews + trainingNews + dressingNews + worldNews + econNews + pendingNews + aiNews + scoutNews + statsState.news).take(18)
+        val (visionState, visionNews) = ClubVisionAndStaffEngine.onMatchdayVisionTick(statsState, nextRoundNum)
+        val nextState = visionState.copy(
+            news = (visionNews + statsNews + careerNews + pyramidNews + medicalNews + trainingNews + dressingNews + worldNews + econNews + pendingNews + aiNews + scoutNews + visionState.news).take(18)
         ).let { ClubManagementEngine.refreshObjectives(it) }
 
         val pressQs = generatePressQuestions(
@@ -1130,7 +1134,7 @@ object GameEngine {
             boardReviewNote = boardNote,
             lastGoalBanner = null,
             varBannerText = null,
-            pressQuestions = pressQs,
+            pressQuestions = if (nextState.delegation.pressToAssistant) emptyList() else pressQs,
             postMatchAnalysis = MatchAtmosphereEngine.buildPostMatchAnalysis(session),
             fanReactionText = MatchAtmosphereEngine.buildFanReaction(session),
             otherRoundHighlights = MatchAtmosphereEngine.buildOtherRoundHighlights(otherResults),
@@ -1308,6 +1312,8 @@ object GameEngine {
             currentDay = 1,
             nextMatchDay = 4,
             history = listOf(entry) + state.history,
+            recentForm = emptyList(),
+            lastDeadlineDayAlertRound = -1,
             news = newNews.take(15),
             inbox = seasonInbox.take(40),
             youthSquad = updatedYouthSquad,
@@ -1501,10 +1507,13 @@ object GameEngine {
         val (scoutUpdated, scoutNews) = TransferEngine.progressScoutingOnDay(baseUpdated)
         val (aiUpdated, aiNews) = TransferEngine.processDailyAiTransfers(scoutUpdated, random)
         val (pendingUpdated, pendingNews) = TransferEngine.activatePendingTransfersIfWindowOpen(aiUpdated)
-        val updatedState = pendingUpdated.copy(
-            news = (pendingNews + aiNews + scoutNews + pendingUpdated.news).take(18)
+        val (delegatedState, delNote) = AssistantAndPlanEngine.applyDelegation(pendingUpdated, nextDay, random)
+        val updatedState = delegatedState.copy(
+            news = ((if (delNote.isNotBlank()) listOf("🤝 $delNote") else emptyList()) + pendingNews + aiNews + scoutNews + delegatedState.news).take(18)
         )
-        if (stopReason.startsWith("اليوم ") && scoutNews.isNotEmpty()) {
+        if (stopReason.startsWith("اليوم ") && delNote.isNotBlank()) {
+            stopReason = delNote
+        } else if (stopReason.startsWith("اليوم ") && scoutNews.isNotEmpty()) {
             stopReason = scoutNews.first()
         }
         return updatedState to stopReason
@@ -2096,6 +2105,13 @@ object GameEngine {
                 trainingXp = newXp.coerceAtMost(99),
                 attributes = newAttrs,
             )
+            val playedNow = random.nextInt(65, 91)
+            val updatedLoanWithReport = LoanAndRegistrationEngine.advanceLoanWatchReport(
+                loan = loan,
+                updatedPlayer = updatedPlayer,
+                minutesPlayedNow = playedNow,
+                random = random,
+            )
             val rem = loan.matchesRemaining - 1
             if (rem <= 0) {
                 val gain = newRating - loan.startingRating
@@ -2106,7 +2122,7 @@ object GameEngine {
                         id = UUID.randomUUID().toString(),
                         sender = "مدير الإعارات",
                         title = "عودة ${shortName(updatedPlayer.name)} من ${loan.destinationClub}",
-                        body = "أنهى ${updatedPlayer.name} فترة إعارته بنجاح ($gainTxt — قوته الآن $newRating).",
+                        body = "أنهى ${updatedPlayer.name} فترة إعارته بنجاح ($gainTxt — قوته الآن $newRating • تقييم ${String.format("%.1f", updatedLoanWithReport.avgRating)}).",
                         category = InboxCategory.SQUAD,
                         day = state.currentDay + 1,
                         season = state.season,
@@ -2127,7 +2143,7 @@ object GameEngine {
                     retSenior.add(updatedPlayer)
                 }
             } else {
-                active.add(loan.copy(player = updatedPlayer, matchesRemaining = rem))
+                active.add(updatedLoanWithReport.copy(matchesRemaining = rem))
             }
         }
         return LoanTickResult(active, retYouth, retSenior, newsOut, inboxOut)

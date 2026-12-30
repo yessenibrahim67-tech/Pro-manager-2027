@@ -603,17 +603,26 @@ object LeaguePyramidEngine {
                 topScorer = div.topScorerName.ifBlank { "هدّاف الدوري" },
                 topScorerGoals = div.topScorerGoals.coerceAtLeast(10),
             )
-            val incomingFromBelow = promotedOut[div.tier + 1].orEmpty()
-            val incomingFromAbove = relegatedOut[div.tier - 1].orEmpty()
-            val swapCount = min(releg.size, incomingFromBelow.size)
+            val existingNames = div.table.map { it.clubName }.toSet()
+            val uniqueIncomingBelow = promotedOut[div.tier + 1].orEmpty().distinctBy { it.clubName }.filterNot { it.clubName in existingNames }
+            val uniqueIncomingAbove = relegatedOut[div.tier - 1].orEmpty().distinctBy { it.clubName }.filterNot { it.clubName in existingNames }
+            val belowSwap = min(releg.size, uniqueIncomingBelow.size)
+            val aboveSwap = min(promo.size, uniqueIncomingAbove.size)
+            val promoSet = promo.take(aboveSwap).map { it.clubName }.toSet()
+            val relegSet = releg.take(belowSwap).map { it.clubName }.toSet()
             val stay = div.table.filter { row ->
-                row.clubName !in promo.map { it.clubName }.toSet() &&
-                    row.clubName !in releg.map { it.clubName }.toSet()
+                row.clubName !in promoSet && row.clubName !in relegSet
             }.toMutableList()
-            incomingFromBelow.take(max(swapCount, incomingFromBelow.size)).forEach { stay.add(it) }
-            incomingFromAbove.forEach { stay.add(it) }
+            uniqueIncomingBelow.take(belowSwap).forEach { stay.add(it) }
+            uniqueIncomingAbove.take(aboveSwap).forEach { stay.add(it) }
 
-            val resetTable = stay.distinctBy { it.clubName }.take(div.table.size.coerceAtLeast(12)).map { r ->
+            val resetTable = stay.distinctBy { it.clubName }.toMutableList()
+            // Safety net: ensure no club count loss across multi-season transitions
+            if (resetTable.size < div.table.size) {
+                val present = resetTable.map { it.clubName }.toSet()
+                div.table.filterNot { it.clubName in present }.take(div.table.size - resetTable.size).forEach { resetTable.add(it) }
+            }
+            val finalResetTable = resetTable.map { r ->
                 r.copy(played = 0, wins = 0, draws = 0, losses = 0, gf = 0, ga = 0, points = 0)
             }
             if (champion.isNotBlank() && div.slug != state.leagueSlug) {
@@ -622,7 +631,7 @@ object LeaguePyramidEngine {
             }
             div.copy(
                 playedRounds = 0,
-                table = resetTable,
+                table = finalResetTable,
                 lastResults = emptyList(),
                 topScorerGoals = 0,
                 history = (listOf(histEntry) + div.history).take(10),

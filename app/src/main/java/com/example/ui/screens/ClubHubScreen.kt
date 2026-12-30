@@ -79,10 +79,12 @@ import androidx.compose.material3.TextButton
 import com.example.ui.components.ClubCrestOrLogo
 import com.example.ui.components.StatPill
 import com.example.ui.components.TacticalCard
+import com.example.ui.screens.club.ClubVisionPane
 import com.example.ui.screens.club.DressingRoomPane
 import com.example.ui.screens.club.EconomyDashboardSection
 import com.example.ui.screens.club.LivingWorldPane
 import com.example.ui.screens.club.MedicalCentrePane
+import com.example.ui.screens.club.StaffMeetingsPane
 import com.example.ui.theme.AlertCrimson
 import com.example.ui.theme.BroadcastCyan
 import com.example.ui.theme.CardStroke
@@ -128,6 +130,11 @@ fun ClubHubScreen(
     onAcceptJobWithInterview: (JobOffer, Int, Int, Int) -> Unit = { offer, _, _, _ -> onAcceptJobOffer(offer) },
     onUpgradeManagerLicence: () -> Unit = {},
     onAcceptNationalJob: (NationalTeamJobOffer) -> Unit = {},
+    onUpdateDelegation: ((com.example.data.model.DelegationSettings) -> com.example.data.model.DelegationSettings) -> Unit = {},
+    onRunAssistantNow: () -> Unit = {},
+    onRequestVisionSupport: () -> Unit = {},
+    onConveneStaffMeeting: () -> Unit = {},
+    onResolveStaffRecommendation: (String, Boolean) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     val cm = remember(game.clubMgmt, game.season, game.round, game.myClubIndex) {
@@ -177,6 +184,31 @@ fun ClubHubScreen(
                 badge = if (injuredCount > 0) "$injuredCount" else null,
                 onClick = { onSelectSubTab(6) },
                 testTag = "club_tab_medical",
+            )
+            ClubTabChip(
+                label = "التفويض",
+                icon = Icons.Default.Badge,
+                selected = subTab == 7,
+                badge = if (game.delegation.activeCount > 0) "${game.delegation.activeCount}" else null,
+                onClick = { onSelectSubTab(7) },
+                testTag = "club_tab_delegation",
+            )
+            ClubTabChip(
+                label = "رؤية النادي",
+                icon = Icons.Default.AccountBalance,
+                selected = subTab == 8,
+                badge = game.clubVision?.let { "${it.overallAlignmentPct}%" },
+                onClick = { onSelectSubTab(8) },
+                testTag = "club_tab_vision",
+            )
+            val pendingRecs = game.staffMeetings?.pendingCount ?: 0
+            ClubTabChip(
+                label = "اجتماعات الطاقم",
+                icon = Icons.Default.Groups,
+                selected = subTab == 9,
+                badge = if (pendingRecs > 0) "$pendingRecs" else null,
+                onClick = { onSelectSubTab(9) },
+                testTag = "club_tab_meetings",
             )
         }
 
@@ -229,11 +261,25 @@ fun ClubHubScreen(
                     onHoldMeeting = onHoldDressingRoomMeeting,
                     onAddressUnrest = onAddressDressingRoomUnrest,
                 )
-                else -> MedicalCentrePane(
+                6 -> MedicalCentrePane(
                     game = game,
                     onSetRehabPlan = onSetMedicalRehabPlan,
                     onRushPlayerBack = onRushPlayerBack,
                     onRestPlayer = onRestPlayerInMedical,
+                )
+                7 -> DelegationPane(
+                    game = game,
+                    onUpdateDelegation = onUpdateDelegation,
+                    onRunAssistantNow = onRunAssistantNow,
+                )
+                8 -> ClubVisionPane(
+                    game = game,
+                    onRequestVisionSupport = onRequestVisionSupport,
+                )
+                else -> StaffMeetingsPane(
+                    game = game,
+                    onConveneMeeting = onConveneStaffMeeting,
+                    onResolveRecommendation = onResolveStaffRecommendation,
                 )
             }
         }

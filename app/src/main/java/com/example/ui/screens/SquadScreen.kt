@@ -127,6 +127,10 @@ fun SquadScreen(
     onAutoPickBalanced: () -> Unit = {},
     onSetPlayerTrainingIntensity: (String, Int) -> Unit = { _, _ -> },
     onGivePlayerRestDays: (String, Int) -> Unit = { _, _ -> },
+    onToggleOppInstruction: (String, String, String, String) -> Unit = { _, _, _, _ -> },
+    onAutoTargetTopThreeOpp: (String) -> Unit = {},
+    onClearOppInstructions: () -> Unit = {},
+    onUpdateMatchPlan: (String, (com.example.data.model.MatchPlanRule) -> com.example.data.model.MatchPlanRule) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     val mine = game.myTeam
@@ -688,23 +692,27 @@ fun SquadScreen(
                 }
 
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    listOf("التكتيك" to 0, "ثابتة" to 1, "التدريب" to 2).forEach { (title, idx) ->
+                    listOf("التكتيك" to 0, "ثابتة" to 1, "التدريب" to 2, "الخصم" to 3, "خطط آلية" to 4).forEach { (title, idx) ->
                         val active = tacticsPanelTab == idx
                         Surface(
                             shape = RoundedCornerShape(10.dp),
                             color = if (active) PitchEmeraldDeep else CardSurface,
                             border = BorderStroke(1.dp, if (active) PitchEmerald else CardStroke),
                             modifier = Modifier
-                                .weight(1f)
                                 .height(48.dp)
                                 .clip(RoundedCornerShape(10.dp))
                                 .clickable { tacticsPanelTab = idx }
                                 .testTag("tactics_panel_tab_$idx"),
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(horizontal = 12.dp),
+                            ) {
                                 Text(
                                     text = title,
                                     style = MaterialTheme.typography.labelMedium,
@@ -716,7 +724,19 @@ fun SquadScreen(
                     }
                 }
 
-                if (tacticsPanelTab == 2) {
+                if (tacticsPanelTab == 3) {
+                    OppositionInstructionsPane(
+                        game = game,
+                        onToggleInstruction = onToggleOppInstruction,
+                        onAutoTargetTopThree = onAutoTargetTopThreeOpp,
+                        onClearAll = onClearOppInstructions,
+                    )
+                } else if (tacticsPanelTab == 4) {
+                    MatchPlansPane(
+                        game = game,
+                        onUpdatePlan = onUpdateMatchPlan,
+                    )
+                } else if (tacticsPanelTab == 2) {
                     // Step 5: Sports Science Advice + Condition / Fatigue / Sharpness + Training Intensity & Rest Days
                     val selPlayer = players.getOrNull(pickedPlayerIndex)
                     if (selPlayer != null) {

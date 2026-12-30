@@ -355,9 +355,10 @@ fun TrainingPlanPane(
             }
         }
 
-        if (!dev?.lastTrainingNote.isNullOrBlank()) {
+        val lastNote = dev?.lastTrainingNote
+        if (!lastNote.isNullOrBlank()) {
             Text(
-                text = dev?.lastTrainingNote.orEmpty(),
+                text = lastNote,
                 fontSize = 10.sp,
                 color = TextSecondary,
                 modifier = Modifier.padding(top = 2.dp),

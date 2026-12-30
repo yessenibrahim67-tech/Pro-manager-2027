@@ -105,12 +105,14 @@ fun CompetitionsScreen(
     onRevealAllDraw: () -> Unit = {},
     onCloseDraw: () -> Unit = {},
     onToggleRegistration: (String, String) -> Unit = { _, _ -> },
+    onAutoFillRegistration: (String) -> Unit = {},
+    onApplyWorkPermit: (String) -> Unit = {},
     onPostponeCalendarMatch: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val comps = remember(game.competitions, game.season, game.myClubIndex) {
-        game.competitions ?: CompetitionsEngine.ensureInitial(game).competitions!!
-    }
+        game.competitions ?: CompetitionsEngine.ensureInitial(game).competitions ?: return@remember null
+    } ?: return
 
     Column(
         modifier = modifier
@@ -239,6 +241,8 @@ fun CompetitionsScreen(
                     comps = comps,
                     onOpenDraw = onOpenDraw,
                     onToggleRegistration = onToggleRegistration,
+                    onAutoFillRegistration = onAutoFillRegistration,
+                    onApplyWorkPermit = onApplyWorkPermit,
                 )
                 else -> SeasonCalendarPane(
                     game = game,
@@ -266,7 +270,7 @@ private fun SeasonCalendarPane(
     val ensured = remember(game.season, game.seasonCalendar, game.round) {
         SeasonCalendarEngine.ensureCalendar(game)
     }
-    val cal = ensured.seasonCalendar!!
+    val cal = ensured.seasonCalendar ?: return
     val matches = remember(cal) { cal.matches.sortedBy { it.dayOfSeason } }
     val phase = remember(cal) { SeasonCalendarEngine.currentPhaseLabel(cal) }
 

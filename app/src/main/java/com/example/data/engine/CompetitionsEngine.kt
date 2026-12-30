@@ -41,10 +41,15 @@ object CompetitionsEngine {
     }
 
     private fun inferRegion(slug: String): String = when {
-        slug in WorldCatalog.CLUB_LEAGUES["أوروبا"].orEmpty() || slug.startsWith("uefa.") -> "europe"
-        slug in WorldCatalog.CLUB_LEAGUES["آسيا"].orEmpty() || slug.startsWith("afc.") -> "asia"
+        slug in WorldCatalog.CLUB_LEAGUES["أوروبا"].orEmpty() || slug.startsWith("uefa.") ||
+            slug.startsWith("eng") || slug.startsWith("esp") || slug.startsWith("ger") ||
+            slug.startsWith("ita") || slug.startsWith("fra") || slug.startsWith("ned") ||
+            slug.startsWith("por") -> "europe"
+        slug in WorldCatalog.CLUB_LEAGUES["آسيا"].orEmpty() || slug.startsWith("afc.") ||
+            slug.startsWith("ksa") -> "asia"
         slug in WorldCatalog.CLUB_LEAGUES["أمريكا الجنوبية"].orEmpty() || slug.startsWith("conmebol.") -> "sa"
-        slug in WorldCatalog.CLUB_LEAGUES["أمريكا الشمالية"].orEmpty() || slug.startsWith("concacaf.") -> "na"
+        slug in WorldCatalog.CLUB_LEAGUES["أمريكا الشمالية"].orEmpty() || slug.startsWith("concacaf.") ||
+            slug.startsWith("mex") || slug.startsWith("usa") -> "na"
         else -> "africa"
     }
 
@@ -68,6 +73,8 @@ object CompetitionsEngine {
         slug.startsWith("ger") -> "كأس ألمانيا"
         slug.startsWith("fra") -> "كأس فرنسا"
         slug.startsWith("ksa") -> "كأس خادم الحرمين"
+        slug.startsWith("ned") -> "كأس هولندا"
+        slug.startsWith("mex") -> "كأس المكسيك"
         else -> "الكأس المحلي"
     }
 
@@ -87,7 +94,9 @@ object CompetitionsEngine {
         slug.startsWith("fra") -> "فرنسا" to 2
         slug.startsWith("ger") -> "ألمانيا" to 11
         slug.startsWith("ita") -> "إيطاليا" to 9
+        slug.startsWith("ned") -> "هولندا" to 7
         slug.startsWith("ksa") -> "السعودية" to 53
+        slug.startsWith("mex") -> "المكسيك" to 19
         else -> "المنتخب الوطني" to 45
     }
 
@@ -95,6 +104,7 @@ object CompetitionsEngine {
         "europe" -> listOf("ريال مدريد", "بايرن ميونخ", "باريس سان جيرمان", "إنتر ميلان", "مانشستر سيتي", "برشلونة", "أرسنال", "ليفربول", "يوفنتوس", "دورتموند", "بنفيكا", "بورتو")
         "asia" -> listOf("الهلال السعودي", "النصر السعودي", "السد القطري", "العين الإماراتي", "أوراوا ريدز", "أولسان هيونداي", "الأهلي السعودي", "الدحيل", "شباب الأهلي", "يوكوهاما")
         "sa" -> listOf("بالميراس", "فلامنغو", "ريفر بليت", "بوكا جونيورز", "فلومينينسي", "بنيارول", "ناسيونال", "ساو باولو", "كولو كولو", "ليغا دي كيتو")
+        "na" -> listOf("كلوب أمريكا", "مونتيري", "تيغريس أونال", "كروز أزول", "تولوكا", "باتشوكا", "إنتر ميامي", "لوس أنجلوس إف سي", "كولومبوس كرو", "سياتل ساوندرز")
         else -> listOf("الأهلي", "الترجي التونسي", "ماميلودي صنداونز", "الوداد المغربي", "الرجاء المغربي", "تي بي مازيمبي", "نهضة بركان", "اتحاد العاصمة", "سيمبا التنزاني", "يانغ أفريكانز", "الهلال السوداني", "بيترو أتلتيكو", "الزمالك", "بيراميدز", "شباب بلوزداد")
     }
 
@@ -297,15 +307,15 @@ object CompetitionsEngine {
                 }
             }
             val econScale = EconomyEngine.profileForLeague(ensured.leagueSlug, comps.leagueTier).revenueScale.coerceIn(0.55f, 2.5f)
-            if (myWon) {
+            if (myWon && myFx != null) {
                 moneyDelta = ((nextRoundIdx + 1) * econScale).toInt().coerceAtLeast(1)
                 moraleDelta = 5
                 trustDelta = 3
-                message = "🏆 تأهلت إلى $nextName في ${cup.name}! (${myFx!!.homeName} ${myFx.homeGoals}-${myFx.awayGoals} ${myFx.awayName}) +${moneyDelta}م"
-            } else if (myLost) {
+                message = "🏆 تأهلت إلى $nextName في ${cup.name}! (${myFx.homeName} ${myFx.homeGoals}-${myFx.awayGoals} ${myFx.awayName}) +${moneyDelta}م"
+            } else if (myLost && myFx != null) {
                 moraleDelta = -5
                 trustDelta = -4
-                message = "خرجت من $roundName في ${cup.name} أمام ${if (myFx!!.homeName == myClub) myFx.awayName else myFx.homeName}"
+                message = "خرجت من $roundName في ${cup.name} أمام ${if (myFx.homeName == myClub) myFx.awayName else myFx.homeName}"
             } else {
                 message = "انتهى $roundName من ${cup.name}"
             }

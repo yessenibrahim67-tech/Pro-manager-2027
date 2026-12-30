@@ -109,6 +109,12 @@ object DataQualityEngine {
             )
         }
 
+        val contReport = state.competitions?.continental?.let { ConfederationGuard.verifyContinentalState(it) }
+        val confedNote = when {
+            contReport == null -> ""
+            contReport.isValid -> " • الاتحاد القاري سليم (${contReport.expectedConfederation.code})"
+            else -> " • ⚠️ مخالفات قارية: ${contReport.violations.size}"
+        }
         val totalClubs = reports.sumOf { it.clubCount }
         val totalPlayers = reports.sumOf { it.playerCount }
         val totalDupes = reports.sumOf { it.duplicatePlayersCount }
@@ -118,7 +124,7 @@ object DataQualityEngine {
             totalDuplicatesFound = totalDupes,
             reports = reports,
             checkedDate = CHECKED_DATE,
-            summaryNote = "تم فحص ${reports.size} دوري • $totalClubs نادٍ • $totalPlayers لاعب • تكرارات: $totalDupes",
+            summaryNote = "تم فحص ${reports.size} دوري • $totalClubs نادٍ • $totalPlayers لاعب • تكرارات: $totalDupes$confedNote",
         )
     }
 

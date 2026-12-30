@@ -116,6 +116,22 @@ import com.example.data.model.InjuryRecord
 import com.example.data.model.MedicalCentreState
 import com.example.data.model.PlayerHealthProfile
 import com.example.data.model.RehabPlan
+import com.example.data.model.DelegationSettings
+import com.example.data.model.MatchPlanRule
+import com.example.data.model.MatchPlanTrigger
+import com.example.data.model.OppositionInstruction
+import com.example.data.model.ClubVisionPillar
+import com.example.data.model.ClubVisionState
+import com.example.data.model.HolidayConfig
+import com.example.data.model.HolidayPreset
+import com.example.data.model.HolidayReport
+import com.example.data.model.LoanCoachRecommendation
+import com.example.data.model.StaffMeetingHistoryEntry
+import com.example.data.model.StaffMeetingRecommendation
+import com.example.data.model.StaffMeetingState
+import com.example.data.model.StaffRecommendationAction
+import com.example.data.model.VisionPillarType
+import com.example.data.model.WorkPermitStatus
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -263,21 +279,35 @@ class SaveRepository(private val context: Context) {
         }
     }
 
-    private fun buildMeta(slotIndex: Int, s: GameState): CareerSlotMeta = CareerSlotMeta(
-        slotIndex = slotIndex,
-        clubName = s.myTeam.club,
-        colorHex = s.myTeam.colorHex,
-        logoUrl = s.myTeam.logoUrl,
-        leagueName = s.leagueName,
-        leagueTier = s.competitions?.leagueTier ?: 1,
-        season = s.season,
-        round = s.round,
-        totalRounds = s.totalRounds,
-        money = s.money,
-        trust = s.trust,
-        trophiesCount = s.competitions?.trophies?.size ?: 0,
-        lastSavedAt = System.currentTimeMillis(),
-    )
+    private fun buildMeta(slotIndex: Int, s: GameState): CareerSlotMeta {
+        val pos = runCatching {
+            val table = com.example.data.engine.GameEngine.standings(s)
+            val idx = table.indexOfFirst { it.id == s.myTeam.id }
+            if (idx >= 0) idx + 1 else 0
+        }.getOrDefault(0)
+        val dateText = s.seasonCalendar?.let {
+            com.example.data.engine.SeasonCalendarEngine.formatDate(it.currentDayOfSeason)
+        } ?: "الموسم ${s.season} • الجولة ${s.round}/${s.totalRounds}"
+        return CareerSlotMeta(
+            slotIndex = slotIndex,
+            clubName = s.myTeam.club,
+            colorHex = s.myTeam.colorHex,
+            logoUrl = s.myTeam.logoUrl,
+            leagueName = s.leagueName,
+            leagueTier = s.competitions?.leagueTier ?: 1,
+            season = s.season,
+            round = s.round,
+            totalRounds = s.totalRounds,
+            money = s.money,
+            trust = s.trust,
+            trophiesCount = s.competitions?.trophies?.size ?: 0,
+            lastSavedAt = System.currentTimeMillis(),
+            managerName = s.coachName.ifBlank { "المدرب" },
+            leaguePosition = pos,
+            dateLabel = dateText,
+            activeCountryCodes = s.competitions?.pyramidCountryCode?.takeIf { it.isNotBlank() }?.let { listOf(it) } ?: emptyList(),
+        )
+    }
 
     private fun readIndexList(): List<CareerSlotMeta> {
         if (!indexFile.exists() || indexFile.length() == 0L) return emptyList()
@@ -286,6 +316,14 @@ class SaveRepository(private val context: Context) {
             buildList {
                 for (i in 0 until arr.length()) {
                     val o = arr.optJSONObject(i) ?: continue
+                    val ccArr = o.optJSONArray("acc")
+                    val ccList = buildList {
+                        if (ccArr != null) {
+                            for (k in 0 until ccArr.length()) {
+                                ccArr.optString(k).takeIf { it.isNotBlank() }?.let(::add)
+                            }
+                        }
+                    }
                     add(
                         CareerSlotMeta(
                             slotIndex = o.optInt("si", i),
@@ -301,6 +339,10 @@ class SaveRepository(private val context: Context) {
                             trust = o.optInt("t", 60),
                             trophiesCount = o.optInt("tc", 0),
                             lastSavedAt = o.optLong("ts", 0L),
+                            managerName = o.optString("mn", ""),
+                            leaguePosition = o.optInt("lp", 0),
+                            dateLabel = o.optString("dl", ""),
+                            activeCountryCodes = ccList,
                         )
                     )
                 }
@@ -325,6 +367,10 @@ class SaveRepository(private val context: Context) {
                 put("t", m.trust)
                 put("tc", m.trophiesCount)
                 put("ts", m.lastSavedAt)
+                put("mn", m.managerName)
+                put("lp", m.leaguePosition)
+                put("dl", m.dateLabel)
+                put("acc", JSONArray().apply { m.activeCountryCodes.forEach { put(it) } })
             })
         }
         writeAtomic(indexFile, arr.toString())
@@ -376,6 +422,13 @@ class SaveRepository(private val context: Context) {
                     put("fee", lp.feeReceived)
                     put("fy", lp.fromYouth)
                     put("sr", lp.startingRating)
+                    put("app", lp.appearances)
+                    put("gl", lp.goals)
+                    put("ast", lp.assists)
+                    put("ar", lp.avgRating.toDouble())
+                    put("lr", lp.lastReportText)
+                    put("fl", lp.formLabel)
+                    put("rec", lp.recommendation.name)
                 })
             }
         })
@@ -1168,6 +1221,115 @@ class SaveRepository(private val context: Context) {
                 })
             })
         }
+        put("delegation", JSONObject().apply {
+            put("fr", s.delegation.friendliesToAssistant)
+            put("yc", s.delegation.youthContractsToAssistant)
+            put("tr", s.delegation.trainingToAssistant)
+            put("pr", s.delegation.pressToAssistant)
+            put("lr", s.delegation.lastAssistantReport)
+            put("ac", s.delegation.actionsHandledCount)
+        })
+        if (s.oppositionInstructions.isNotEmpty()) {
+            put("opp_instr", JSONArray().apply {
+                s.oppositionInstructions.forEach { oi ->
+                    put(JSONObject().apply {
+                        put("nm", oi.targetPlayerName)
+                        put("pc", oi.targetPosCode)
+                        put("cb", oi.targetClubName)
+                        put("tm", oi.tightMarking)
+                        put("hp", oi.hardPressing)
+                        put("wf", oi.showWeakFoot)
+                    })
+                }
+            })
+        }
+        if (s.matchPlans.isNotEmpty()) {
+            put("match_plans", JSONArray().apply {
+                s.matchPlans.forEach { mp ->
+                    put(JSONObject().apply {
+                        put("id", mp.id)
+                        put("tr", mp.trigger.name)
+                        put("en", mp.enabled)
+                        put("mm", mp.minMinute)
+                        put("gd", mp.minGoalDiff)
+                        put("mn", mp.targetMentality)
+                        put("ps", mp.targetPressing)
+                        put("tp", mp.targetTempo)
+                        put("tw", mp.enableTimeWasting)
+                        put("fm", mp.targetFormationIndex)
+                    })
+                }
+            })
+        }
+        s.clubVision?.let { v ->
+            put("club_vision", JSONObject().apply {
+                put("pn", v.philosophyName)
+                put("ps", v.philosophySummary)
+                put("fg", v.fiveYearGoal)
+                put("oa", v.overallAlignmentPct)
+                put("bp", v.boardPatienceBonus)
+                put("lr", v.lastEvaluatedRound)
+                put("bf", v.boardFeedback)
+                put("pr", v.philosophyRequestSeason)
+                put("pl", JSONArray().apply {
+                    v.pillars.forEach { p ->
+                        put(JSONObject().apply {
+                            put("id", p.id); put("tp", p.type.name); put("tt", p.title)
+                            put("ds", p.description); put("im", p.importancePct)
+                            put("tl", p.targetLabel); put("cl", p.currentLabel)
+                            put("pg", p.progressPct); put("ot", p.isOnTrack)
+                        })
+                    }
+                })
+            })
+        }
+        s.staffMeetings?.let { m ->
+            put("staff_meetings", JSONObject().apply {
+                put("mn", m.meetingNumber)
+                put("lr", m.lastMeetingRound)
+                put("ld", m.lastMeetingDay)
+                put("sn", m.summaryNote)
+                put("rc", JSONArray().apply {
+                    m.recommendations.forEach { r ->
+                        put(JSONObject().apply {
+                            put("id", r.id); put("sr", r.staffRole); put("sn", r.staffName)
+                            put("tt", r.title); put("rs", r.reason); put("il", r.impactLabel)
+                            put("ac", r.action.name); put("pid", r.targetPlayerId); put("pn", r.targetPlayerName)
+                            put("rv", r.resolved); put("ap", r.accepted); put("rn", r.resolutionNote)
+                        })
+                    }
+                })
+                put("hi", JSONArray().apply {
+                    m.history.forEach { h ->
+                        put(JSONObject().apply {
+                            put("r", h.round); put("s", h.season); put("t", h.title)
+                            put("sr", h.staffRole); put("a", h.accepted); put("o", h.outcomeNote)
+                        })
+                    }
+                })
+            })
+        }
+        if (s.workPermits.isNotEmpty()) {
+            put("work_permits", JSONObject().apply {
+                s.workPermits.forEach { (pid, st) -> put(pid, st.name) }
+            })
+        }
+        put("holiday_cfg", JSONObject().apply {
+            val c = s.holidayConfig
+            put("pr", c.preset.name); put("dd", c.durationDays)
+            put("sm", c.stopOnMatchDay); put("st", c.stopOnTransferOffer)
+            put("su", c.stopOnUrgentInbox); put("si", c.stopOnKeyInjury)
+            put("se", c.stopOnExpiringContract); put("sr", c.stopOnRegistrationIssue)
+            put("ss", c.stopOnStaffMeeting)
+        })
+        s.lastHolidayReport?.let { rep ->
+            put("holiday_rep", JSONObject().apply {
+                put("sd", rep.startDay); put("ed", rep.endDay); put("ds", rep.daysSkipped)
+                put("mp", rep.matchesPlayed); put("w", rep.wins); put("d", rep.draws); put("l", rep.losses)
+                put("md", rep.moneyDelta); put("mr", rep.moraleDelta); put("sr", rep.stopReason)
+                put("ev", JSONArray(rep.events))
+            })
+        }
     }
 
     private fun encodeTactics(t: TacticsConfig): JSONObject = JSONObject().apply {
@@ -1539,6 +1701,15 @@ class SaveRepository(private val context: Context) {
                         feeReceived = lo.optInt("fee", 0),
                         fromYouth = lo.optBoolean("fy", true),
                         startingRating = lo.optInt("sr", decoded.rating),
+                        appearances = lo.optInt("app", 0),
+                        goals = lo.optInt("gl", 0),
+                        assists = lo.optInt("ast", 0),
+                        avgRating = lo.optDouble("ar", 6.5).toFloat(),
+                        lastReportText = lo.optString("lr", ""),
+                        formLabel = lo.optString("fl", "مستقر"),
+                        recommendation = runCatching {
+                            LoanCoachRecommendation.valueOf(lo.optString("rec", LoanCoachRecommendation.KEEP_ON_LOAN.name))
+                        }.getOrDefault(LoanCoachRecommendation.KEEP_ON_LOAN),
                     )
                 )
             }
@@ -2530,6 +2701,178 @@ class SaveRepository(private val context: Context) {
                     currentDayOfSeason = cj.optInt("d", 0),
                     matches = matches,
                     lastStopReason = cj.optString("sr"),
+                )
+            },
+            delegation = j.optJSONObject("delegation")?.let { dj ->
+                DelegationSettings(
+                    friendliesToAssistant = dj.optBoolean("fr", false),
+                    youthContractsToAssistant = dj.optBoolean("yc", false),
+                    trainingToAssistant = dj.optBoolean("tr", false),
+                    pressToAssistant = dj.optBoolean("pr", false),
+                    lastAssistantReport = dj.optString("lr", ""),
+                    actionsHandledCount = dj.optInt("ac", 0),
+                )
+            } ?: DelegationSettings(),
+            oppositionInstructions = buildList {
+                val arr = j.optJSONArray("opp_instr") ?: return@buildList
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    add(
+                        OppositionInstruction(
+                            targetPlayerName = o.optString("nm", ""),
+                            targetPosCode = o.optString("pc", ""),
+                            targetClubName = o.optString("cb", ""),
+                            tightMarking = o.optBoolean("tm", false),
+                            hardPressing = o.optBoolean("hp", false),
+                            showWeakFoot = o.optBoolean("wf", false),
+                        )
+                    )
+                }
+            },
+            matchPlans = buildList {
+                val arr = j.optJSONArray("match_plans") ?: return@buildList
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val trig = runCatching { MatchPlanTrigger.valueOf(o.optString("tr", "WINNING")) }
+                        .getOrDefault(MatchPlanTrigger.WINNING)
+                    add(
+                        MatchPlanRule(
+                            id = o.optString("id", "plan_$i"),
+                            trigger = trig,
+                            enabled = o.optBoolean("en", false),
+                            minMinute = o.optInt("mm", 60),
+                            minGoalDiff = o.optInt("gd", 1),
+                            targetMentality = o.optInt("mn", 2),
+                            targetPressing = o.optInt("ps", 1),
+                            targetTempo = o.optInt("tp", 1),
+                            enableTimeWasting = o.optBoolean("tw", false),
+                            targetFormationIndex = o.optInt("fm", -1),
+                        )
+                    )
+                }
+            },
+            clubVision = j.optJSONObject("club_vision")?.let { vj ->
+                val pillars = buildList {
+                    val pa = vj.optJSONArray("pl") ?: return@buildList
+                    for (i in 0 until pa.length()) {
+                        val o = pa.optJSONObject(i) ?: continue
+                        val t = runCatching { VisionPillarType.valueOf(o.optString("tp", "COMPETITIVE_SUCCESS")) }
+                            .getOrDefault(VisionPillarType.COMPETITIVE_SUCCESS)
+                        add(
+                            ClubVisionPillar(
+                                id = o.optString("id", "p_$i"),
+                                type = t,
+                                title = o.optString("tt", ""),
+                                description = o.optString("ds", ""),
+                                importancePct = o.optInt("im", 25),
+                                targetLabel = o.optString("tl", ""),
+                                currentLabel = o.optString("cl", ""),
+                                progressPct = o.optInt("pg", 50),
+                                isOnTrack = o.optBoolean("ot", false),
+                            )
+                        )
+                    }
+                }
+                ClubVisionState(
+                    philosophyName = vj.optString("pn", "مشروع التطوير المتوازن"),
+                    philosophySummary = vj.optString("ps", ""),
+                    fiveYearGoal = vj.optString("fg", ""),
+                    pillars = pillars,
+                    overallAlignmentPct = vj.optInt("oa", 65),
+                    boardPatienceBonus = vj.optInt("bp", 0),
+                    lastEvaluatedRound = vj.optInt("lr", 0),
+                    boardFeedback = vj.optString("bf", ""),
+                    philosophyRequestSeason = vj.optInt("pr", 0),
+                )
+            },
+            staffMeetings = j.optJSONObject("staff_meetings")?.let { mj ->
+                val recs = buildList {
+                    val ra = mj.optJSONArray("rc") ?: return@buildList
+                    for (i in 0 until ra.length()) {
+                        val o = ra.optJSONObject(i) ?: continue
+                        val act = runCatching { StaffRecommendationAction.valueOf(o.optString("ac", "ROTATE_MORALE")) }
+                            .getOrDefault(StaffRecommendationAction.ROTATE_MORALE)
+                        add(
+                            StaffMeetingRecommendation(
+                                id = o.optString("id", "r_$i"),
+                                staffRole = o.optString("sr", ""),
+                                staffName = o.optString("sn", ""),
+                                title = o.optString("tt", ""),
+                                reason = o.optString("rs", ""),
+                                impactLabel = o.optString("il", ""),
+                                action = act,
+                                targetPlayerId = o.optString("pid", ""),
+                                targetPlayerName = o.optString("pn", ""),
+                                resolved = o.optBoolean("rv", false),
+                                accepted = o.optBoolean("ap", false),
+                                resolutionNote = o.optString("rn", ""),
+                            )
+                        )
+                    }
+                }
+                val hist = buildList {
+                    val ha = mj.optJSONArray("hi") ?: return@buildList
+                    for (i in 0 until ha.length()) {
+                        val o = ha.optJSONObject(i) ?: continue
+                        add(
+                            StaffMeetingHistoryEntry(
+                                round = o.optInt("r", 0),
+                                season = o.optInt("s", 1),
+                                title = o.optString("t", ""),
+                                staffRole = o.optString("sr", ""),
+                                accepted = o.optBoolean("a", false),
+                                outcomeNote = o.optString("o", ""),
+                            )
+                        )
+                    }
+                }
+                StaffMeetingState(
+                    meetingNumber = mj.optInt("mn", 0),
+                    lastMeetingRound = mj.optInt("lr", -1),
+                    lastMeetingDay = mj.optInt("ld", -1),
+                    summaryNote = mj.optString("sn", ""),
+                    recommendations = recs,
+                    history = hist,
+                )
+            },
+            workPermits = buildMap {
+                val wp = j.optJSONObject("work_permits") ?: return@buildMap
+                val keys = wp.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    val st = runCatching { WorkPermitStatus.valueOf(wp.optString(k, WorkPermitStatus.GRANTED.name)) }
+                        .getOrDefault(WorkPermitStatus.GRANTED)
+                    put(k, st)
+                }
+            },
+            holidayConfig = j.optJSONObject("holiday_cfg")?.let { hj ->
+                val pr = runCatching { HolidayPreset.valueOf(hj.optString("pr", HolidayPreset.DAYS_7.name)) }
+                    .getOrDefault(HolidayPreset.DAYS_7)
+                HolidayConfig(
+                    preset = pr,
+                    durationDays = hj.optInt("dd", 7),
+                    stopOnMatchDay = hj.optBoolean("sm", true),
+                    stopOnTransferOffer = hj.optBoolean("st", true),
+                    stopOnUrgentInbox = hj.optBoolean("su", true),
+                    stopOnKeyInjury = hj.optBoolean("si", true),
+                    stopOnExpiringContract = hj.optBoolean("se", false),
+                    stopOnRegistrationIssue = hj.optBoolean("sr", false),
+                    stopOnStaffMeeting = hj.optBoolean("ss", false),
+                )
+            } ?: HolidayConfig(),
+            lastHolidayReport = j.optJSONObject("holiday_rep")?.let { rj ->
+                HolidayReport(
+                    startDay = rj.optInt("sd", 0),
+                    endDay = rj.optInt("ed", 0),
+                    daysSkipped = rj.optInt("ds", 0),
+                    matchesPlayed = rj.optInt("mp", 0),
+                    wins = rj.optInt("w", 0),
+                    draws = rj.optInt("d", 0),
+                    losses = rj.optInt("l", 0),
+                    moneyDelta = rj.optInt("md", 0),
+                    moraleDelta = rj.optInt("mr", 0),
+                    stopReason = rj.optString("sr", ""),
+                    events = rj.optJSONArray("ev").toStringList(),
                 )
             },
         )

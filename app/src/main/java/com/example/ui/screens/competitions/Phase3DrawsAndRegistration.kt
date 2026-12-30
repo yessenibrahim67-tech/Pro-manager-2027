@@ -73,6 +73,7 @@ import com.example.ui.theme.CardStroke
 import com.example.ui.theme.CardSurface
 import com.example.ui.theme.ChampionGold
 import com.example.ui.theme.MidnightPitch
+import com.example.ui.theme.WarnAmber
 import com.example.ui.theme.PitchEmerald
 import com.example.ui.theme.PitchEmeraldDark
 import com.example.ui.theme.ReadexProFontFamily
@@ -249,6 +250,8 @@ fun DrawsAndRegistrationPane(
     comps: CompetitionsState,
     onOpenDraw: (String) -> Unit,
     onToggleRegistration: (String, String) -> Unit,
+    onAutoFillRegistration: (String) -> Unit = {},
+    onApplyWorkPermit: (String) -> Unit = {},
 ) {
     val rules = remember(game.leagueSlug, comps.leagueTier) { CalendarAndDrawsEngine.knockoutRulesFor(game) }
     val regs = remember(comps.registrations, game.myTeam.players) {
@@ -348,51 +351,118 @@ fun DrawsAndRegistrationPane(
                 }
                 if (activeReg != null) {
                     val regIds = activeReg.registeredPlayerIds.toSet()
-                    val foreignReg = game.myTeam.players.count { p ->
-                        p.id in regIds && localKey.isNotBlank() && p.nationality.isNotBlank() && !p.nationality.contains(localKey, ignoreCase = true)
+                    val compliance = remember(activeReg, game.myTeam.players, game.workPermits, game.leagueSlug) {
+                        com.example.data.engine.LoanAndRegistrationEngine.complianceReport(game, activeReg)
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("المسجلون: ${regIds.size}/${activeReg.maxPlayers}", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PitchEmerald)
-                        Text("الأجانب: $foreignReg/${activeReg.maxForeign}", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = if (foreignReg > activeReg.maxForeign) AlertCrimson else BroadcastCyan)
-                        Text(if (activeReg.isLocked) "مغلقة" else "موعد الإغلاق: ج${activeReg.deadlineRound}", fontSize = 11.sp, color = TextSecondary)
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("المسجلون: ${compliance.registeredCount}/${compliance.spec.maxPlayers}", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = PitchEmerald)
+                        Text("محليون: ${compliance.homegrownCount}/${compliance.spec.minHomegrown}", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = if (compliance.homegrownCount < compliance.spec.minHomegrown) WarnAmber else PitchEmerald)
+                        Text("U21 معفى: ${compliance.u21ExemptCount}", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = BroadcastCyan)
+                        Text("الأجانب: ${compliance.foreignCount}/${compliance.spec.maxForeign}", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = if (compliance.foreignCount > compliance.spec.maxForeign) AlertCrimson else BroadcastCyan)
+                        Text(if (activeReg.isLocked) "مغلقة" else "الإغلاق: ج${activeReg.deadlineRound}", fontSize = 10.sp, color = TextSecondary)
                     }
-                    Text(
-                        text = com.example.data.engine.SquadAuditEngine.clubRegistrationSummary(game, game.myTeam),
-                        fontSize = 10.sp,
-                        color = ChampionGold,
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = if (compliance.isCompliant) "✓ القائمة مطابقة لجميع لوائح القيد" else "⚠ ${compliance.issues.first()}",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (compliance.isCompliant) PitchEmerald else AlertCrimson,
+                            modifier = Modifier.weight(1f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (!activeReg.isLocked) {
+                            OutlinedButton(
+                                onClick = { onAutoFillRegistration(activeReg.competitionKey) },
+                                border = BorderStroke(1.dp, BroadcastCyan),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.height(48.dp).testTag("reg_autofill_btn"),
+                            ) {
+                                Text("تعبئة ذكية", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = BroadcastCyan)
+                            }
+                        }
+                    }
                     LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                         items(game.myTeam.players.sortedByDescending { it.rating }, key = { it.id }) { p ->
-                            val isReg = p.id in regIds
-                            val isForeign = localKey.isNotBlank() && p.nationality.isNotBlank() && !p.nationality.contains(localKey, ignoreCase = true)
+                            val info = remember(p, activeReg, game.workPermits, game.leagueSlug) {
+                                com.example.data.engine.LoanAndRegistrationEngine.evaluatePlayerRegistration(
+                                    game, p, compliance.spec, regIds
+                                )
+                            }
+                            val isReg = info.isRegistered
+                            val needsPermit = info.workPermit == com.example.data.model.WorkPermitStatus.PENDING ||
+                                info.workPermit == com.example.data.model.WorkPermitStatus.REJECTED
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(48.dp)
                                     .clip(RoundedCornerShape(8.dp))
-                                    .background(if (isReg) PitchEmeraldDark.copy(alpha = 0.4f) else VoidNavy.copy(alpha = 0.6f))
-                                    .border(1.dp, if (isReg) PitchEmerald.copy(alpha = 0.7f) else CardStroke, RoundedCornerShape(8.dp))
-                                    .clickable(enabled = !activeReg.isLocked) { onToggleRegistration(activeReg.competitionKey, p.id) }
+                                    .background(
+                                        when {
+                                            needsPermit -> AlertCrimson.copy(alpha = 0.16f)
+                                            isReg -> PitchEmeraldDark.copy(alpha = 0.4f)
+                                            else -> VoidNavy.copy(alpha = 0.6f)
+                                        }
+                                    )
+                                    .border(
+                                        1.dp,
+                                        when {
+                                            needsPermit -> AlertCrimson.copy(alpha = 0.65f)
+                                            isReg -> PitchEmerald.copy(alpha = 0.7f)
+                                            else -> CardStroke
+                                        },
+                                        RoundedCornerShape(8.dp),
+                                    )
+                                    .clickable(enabled = !activeReg.isLocked && !needsPermit) { onToggleRegistration(activeReg.competitionKey, p.id) }
                                     .padding(horizontal = 10.dp)
                                     .testTag("reg_player_${p.id}"),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.weight(1f)) {
                                     Text("#${p.shirtNumber.takeIf { it > 0 } ?: '-'}", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = TextSecondary)
                                     Text(p.posCode, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = ChampionGold)
                                     Text(p.name, fontSize = 12.sp, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    if (isForeign) Text("أجنبي", fontSize = 10.sp, color = BroadcastCyan)
+                                    Text(
+                                        text = info.eligibility.shortAr,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = when (info.eligibility) {
+                                            com.example.data.model.SquadEligibilityGroup.CLUB_TRAINED -> PitchEmerald
+                                            com.example.data.model.SquadEligibilityGroup.HOMEGROWN -> PitchEmerald.copy(alpha = 0.85f)
+                                            com.example.data.model.SquadEligibilityGroup.U21_EXEMPT -> ChampionGold
+                                            com.example.data.model.SquadEligibilityGroup.FOREIGN -> BroadcastCyan
+                                        },
+                                    )
                                     if (p.isLoanedIn) Text("معار", fontSize = 10.sp, color = ChampionGold)
                                 }
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text("${p.rating}", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = TextSecondary)
-                                    Icon(
-                                        imageVector = Icons.Default.CheckCircle,
-                                        contentDescription = if (isReg) "مسجل" else "غير مسجل",
-                                        tint = if (isReg) PitchEmerald else CardStroke,
-                                        modifier = Modifier.size(20.dp),
-                                    )
+                                    if (needsPermit) {
+                                        Button(
+                                            onClick = { onApplyWorkPermit(p.id) },
+                                            colors = ButtonDefaults.buttonColors(containerColor = WarnAmber, contentColor = VoidNavy),
+                                            shape = RoundedCornerShape(8.dp),
+                                            modifier = Modifier.height(48.dp).testTag("apply_permit_${p.id}"),
+                                        ) {
+                                            Text("تصريح عمل", fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                    } else {
+                                        Text("${p.rating}", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = TextSecondary)
+                                        Icon(
+                                            imageVector = Icons.Default.CheckCircle,
+                                            contentDescription = if (isReg) "مسجل" else "غير مسجل",
+                                            tint = if (isReg) PitchEmerald else CardStroke,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                    }
                                 }
                             }
                         }

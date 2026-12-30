@@ -43,7 +43,26 @@ import com.example.data.model.SavedMarketFilter
 import com.example.data.model.TacticsConfig
 import com.example.data.model.TouchlineShoutType
 import com.example.data.model.YouthFocus
+import com.example.data.engine.AssistantAndPlanEngine
+import com.example.data.engine.CalendarAndDrawsEngine
+import com.example.data.engine.ClubVisionAndStaffEngine
+import com.example.data.engine.ConfederationGuard
+import com.example.data.engine.HolidayModeEngine
+import com.example.data.engine.LeaguePyramidEngine
+import com.example.data.engine.LoanAndRegistrationEngine
+import com.example.data.engine.PlayableWorldRegistry
+import com.example.data.engine.PositionSystemEngine
+import com.example.data.engine.SeasonCalendarEngine
+import com.example.data.model.CoachingLicence
+import com.example.data.model.DelegationSettings
+import com.example.data.model.HolidayConfig
+import com.example.data.model.ManagerProfile
+import com.example.data.model.ManagerStyle
+import com.example.data.model.MatchPlanRule
+import com.example.data.model.NewGameWizardState
+import com.example.data.model.OppositionInstruction
 import com.example.data.network.RealFootballApi
+import com.example.data.storage.ManagerProfileRepository
 import com.example.data.storage.SaveRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -56,6 +75,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 enum class AppScreen {
+    START_MENU,
     CLUB_SELECT,
     HOME,
     INBOX,
@@ -63,6 +83,7 @@ enum class AppScreen {
     PLAYERS,
     PLAYER_PROFILE,
     YOUTH,
+    SQUAD_PLANNER,
     TRANSFERS,
     COMPETITIONS,
     CLUB_HUB,
@@ -102,7 +123,7 @@ enum class PlayersFilter(val label: String) {
 }
 
 data class MainUiState(
-    val currentScreen: AppScreen = AppScreen.CLUB_SELECT,
+    val currentScreen: AppScreen = AppScreen.START_MENU,
     val game: GameState? = null,
     val selectedClubIndex: Int = 0,
     val pickedPlayerIndex: Int = -1,
@@ -159,11 +180,15 @@ data class MainUiState(
     val selectedCompetitionId: String = "comp:league",
     val selectedNationName: String = "",
     val navBackStack: List<AppScreen> = emptyList(),
+    // Phase 0 Start Flow & Manager Profiles
+    val wizard: NewGameWizardState = NewGameWizardState(),
+    val managerProfiles: List<ManagerProfile> = emptyList(),
 )
 
 class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     private val saveRepo = SaveRepository(application.applicationContext)
+    private val profileRepo = ManagerProfileRepository(application.applicationContext)
     private val realApi = RealFootballApi()
     private var matchLoopJob: Job? = null
     private var leagueFetchJob: Job? = null
@@ -174,11 +199,17 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         viewModelScope.launch {
-            val (slots, activeIdx, loaded) = withContext(Dispatchers.IO) {
+            val loadedBundle = withContext(Dispatchers.IO) {
                 val s = saveRepo.listSlots()
                 val idx = saveRepo.getActiveSlotIndex()
-                Triple(s, idx, saveRepo.loadGame())
+                val g = saveRepo.loadGame()
+                val profiles = profileRepo.listProfiles()
+                Triple(s to profiles, idx, g)
             }
+            val slots = loadedBundle.first.first
+            val profiles = loadedBundle.first.second
+            val activeIdx = loadedBundle.second
+            val loaded = loadedBundle.third
             if (loaded != null && _uiState.value.game == null) {
                 val withInbox = GameEngine.ensureInitialInbox(loaded)
                 val withAcademy = GameEngine.ensureInitialAcademy(withInbox)
@@ -221,18 +252,25 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 val refreshedSlots = withContext(Dispatchers.IO) { saveRepo.listSlots() }
                 _uiState.update {
                     it.copy(
-                        currentScreen = AppScreen.HOME,
+                        currentScreen = AppScreen.START_MENU,
                         game = migrated,
                         selectedClubIndex = migrated.myClubIndex,
                         selectedInboxId = migrated.inbox.firstOrNull()?.id,
                         selectedYouthId = migrated.youthSquad.firstOrNull()?.player?.id,
                         saveSlots = refreshedSlots,
                         activeSlotIndex = activeIdx,
+                        managerProfiles = profiles,
                     )
                 }
             } else {
-                _uiState.update { it.copy(saveSlots = slots, activeSlotIndex = activeIdx) }
-                loadLeagueTeams("eng.1")
+                _uiState.update {
+                    it.copy(
+                        currentScreen = AppScreen.START_MENU,
+                        saveSlots = slots,
+                        activeSlotIndex = activeIdx,
+                        managerProfiles = profiles,
+                    )
+                }
             }
         }
     }
@@ -584,8 +622,15 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             }
             return true
         }
-        if (state.currentScreen == AppScreen.CLUB_SELECT && state.game != null) {
-            _uiState.update { it.copy(currentScreen = AppScreen.HOME) }
+        if (state.currentScreen == AppScreen.START_MENU) {
+            if (state.wizard.step > 0) {
+                wizardBack()
+                return true
+            }
+            return false
+        }
+        if (state.currentScreen == AppScreen.CLUB_SELECT) {
+            _uiState.update { it.copy(currentScreen = AppScreen.START_MENU) }
             return true
         }
         if (state.currentScreen != AppScreen.HOME && state.game != null) {
@@ -1897,18 +1942,436 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 return@launch
             }
+            val profiles = withContext(Dispatchers.IO) { profileRepo.listProfiles() }
             matchLoopJob?.cancel()
+            val defaultCountry = "egy"
+            val defaultDiv = PlayableWorldRegistry.countryByCode(defaultCountry)?.divisions?.firstOrNull()?.slug ?: "egy.1"
             _uiState.update {
                 it.copy(
                     showSaveSlotsOverlay = false,
                     pendingTargetSlot = emptySlot,
-                    currentScreen = AppScreen.CLUB_SELECT,
+                    currentScreen = AppScreen.START_MENU,
                     pickedPlayerIndex = -1,
+                    managerProfiles = profiles,
+                    wizard = NewGameWizardState(
+                        step = 1,
+                        selectedCountryCodes = listOf(defaultCountry),
+                        activeCountryCode = defaultCountry,
+                        activeDivisionSlug = defaultDiv,
+                        selectedManagerId = profiles.firstOrNull()?.id.orEmpty(),
+                        showCreateManagerForm = profiles.isEmpty(),
+                    ),
                 )
             }
-            val s = _uiState.value
-            if (s.pickerMode != 3 && s.remoteTeams.isEmpty() && !s.remoteLoading) {
-                loadLeagueTeams(s.selectedLeagueSlug)
+        }
+    }
+
+    fun openMainMenu() {
+        matchLoopJob?.cancel()
+        _uiState.update {
+            it.copy(
+                currentScreen = AppScreen.START_MENU,
+                wizard = it.wizard.copy(step = 0, warningMessage = null),
+            )
+        }
+    }
+
+    fun openNewGameWizard() {
+        openNewClubPicker(targetSlot = null)
+    }
+
+    fun openLiveApiPicker() {
+        openClubSelect()
+    }
+
+    fun continueLastCareer() {
+        val state = _uiState.value
+        val latestSlot = state.saveSlots.maxByOrNull { it.lastSavedAt }
+        if (latestSlot != null) {
+            if (state.game != null && state.activeSlotIndex == latestSlot.slotIndex) {
+                _uiState.update { it.copy(currentScreen = AppScreen.HOME) }
+            } else {
+                loadCareerSlot(latestSlot.slotIndex)
+            }
+        } else if (state.game != null) {
+            _uiState.update { it.copy(currentScreen = AppScreen.HOME) }
+        }
+    }
+
+    fun wizardBack() {
+        _uiState.update { s ->
+            val prevStep = (s.wizard.step - 1).coerceAtLeast(0)
+            s.copy(wizard = s.wizard.copy(step = prevStep, warningMessage = null))
+        }
+    }
+
+    fun wizardNext() {
+        val s = _uiState.value
+        val w = s.wizard
+        when (w.step) {
+            1 -> {
+                if (w.selectedCountryCodes.isEmpty()) {
+                    _uiState.update { it.copy(wizard = w.copy(warningMessage = "اختر دولة واحدة على الأقل للمتابعة.")) }
+                    return
+                }
+                val activeCc = if (w.activeCountryCode in w.selectedCountryCodes) w.activeCountryCode else w.selectedCountryCodes.first()
+                val country = PlayableWorldRegistry.countryByCode(activeCc)
+                val activeDiv = country?.divisions?.firstOrNull { it.slug == w.activeDivisionSlug }?.slug
+                    ?: country?.divisions?.firstOrNull()?.slug.orEmpty()
+                val divClubs = PlayableWorldRegistry.divisionBySlug(activeDiv)?.clubs.orEmpty()
+                val keepClub = if (divClubs.any { it.name == w.selectedClubName }) w.selectedClubName else divClubs.firstOrNull()?.name.orEmpty()
+                _uiState.update {
+                    it.copy(
+                        wizard = w.copy(
+                            step = 2,
+                            activeCountryCode = activeCc,
+                            activeDivisionSlug = activeDiv,
+                            selectedClubName = keepClub,
+                            warningMessage = null,
+                        )
+                    )
+                }
+            }
+            2 -> {
+                if (w.selectedClubName.isBlank()) {
+                    _uiState.update { it.copy(wizard = w.copy(warningMessage = "اختر نادياً واحداً للمتابعة.")) }
+                    return
+                }
+                _uiState.update {
+                    it.copy(
+                        wizard = w.copy(
+                            step = 3,
+                            showCreateManagerForm = w.showCreateManagerForm || s.managerProfiles.isEmpty(),
+                            selectedManagerId = if (w.selectedManagerId.isNotBlank()) w.selectedManagerId else s.managerProfiles.firstOrNull()?.id.orEmpty(),
+                            warningMessage = null,
+                        )
+                    )
+                }
+            }
+            3 -> {
+                if (w.showCreateManagerForm || s.managerProfiles.isEmpty()) {
+                    val trimmed = w.draftManagerName.trim()
+                    if (trimmed.length < 2) {
+                        _uiState.update { it.copy(wizard = w.copy(warningMessage = "أدخل اسم المدرب (حرفين على الأقل).")) }
+                        return
+                    }
+                    val profile = ManagerProfile(
+                        id = "mgr_${System.currentTimeMillis()}",
+                        name = trimmed,
+                        nationality = w.draftManagerNationality.trim().ifBlank { "مصر" },
+                        age = w.draftManagerAge.coerceIn(24, 80),
+                        avatarIndex = w.draftManagerAvatar.coerceIn(0, 7),
+                        licence = w.draftManagerLicence,
+                        style = w.draftManagerStyle,
+                    )
+                    viewModelScope.launch(Dispatchers.IO) {
+                        profileRepo.saveProfile(profile)
+                        val refreshed = profileRepo.listProfiles()
+                        _uiState.update {
+                            it.copy(
+                                managerProfiles = refreshed,
+                                wizard = it.wizard.copy(
+                                    step = 4,
+                                    selectedManagerId = profile.id,
+                                    showCreateManagerForm = false,
+                                    warningMessage = null,
+                                ),
+                            )
+                        }
+                    }
+                } else {
+                    if (w.selectedManagerId.isBlank()) {
+                        _uiState.update { it.copy(wizard = w.copy(warningMessage = "اختر مدرباً أو أنشئ مدرباً جديداً.")) }
+                        return
+                    }
+                    _uiState.update { it.copy(wizard = w.copy(step = 4, warningMessage = null)) }
+                }
+            }
+        }
+    }
+
+    fun toggleWizardCountry(code: String) {
+        _uiState.update { s ->
+            val w = s.wizard
+            val current = w.selectedCountryCodes
+            if (code in current) {
+                val updated = current - code
+                val nextActive = if (w.activeCountryCode == code) updated.firstOrNull().orEmpty() else w.activeCountryCode
+                val nextDiv = PlayableWorldRegistry.countryByCode(nextActive)?.divisions?.firstOrNull()?.slug.orEmpty()
+                s.copy(
+                    wizard = w.copy(
+                        selectedCountryCodes = updated,
+                        activeCountryCode = nextActive,
+                        activeDivisionSlug = if (w.activeCountryCode == code) nextDiv else w.activeDivisionSlug,
+                        warningMessage = null,
+                    )
+                )
+            } else {
+                if (current.size >= PlayableWorldRegistry.MAX_SELECTED_COUNTRIES) {
+                    s.copy(
+                        wizard = w.copy(
+                            warningMessage = "الحد الأقصى ${PlayableWorldRegistry.MAX_SELECTED_COUNTRIES} دول فقط — أزل دولة أولاً لاختيار أخرى."
+                        )
+                    )
+                } else {
+                    val updated = current + code
+                    s.copy(
+                        wizard = w.copy(
+                            selectedCountryCodes = updated,
+                            activeCountryCode = if (w.activeCountryCode.isBlank()) code else w.activeCountryCode,
+                            activeDivisionSlug = if (w.activeDivisionSlug.isBlank()) {
+                                PlayableWorldRegistry.countryByCode(code)?.divisions?.firstOrNull()?.slug.orEmpty()
+                            } else w.activeDivisionSlug,
+                            warningMessage = null,
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun setWizardCountrySearch(query: String) {
+        _uiState.update { it.copy(wizard = it.wizard.copy(countrySearch = query)) }
+    }
+
+    fun setWizardContinentFilter(continent: String) {
+        _uiState.update { it.copy(wizard = it.wizard.copy(continentFilter = continent)) }
+    }
+
+    fun selectWizardActiveCountry(code: String) {
+        val country = PlayableWorldRegistry.countryByCode(code) ?: return
+        val firstDiv = country.divisions.firstOrNull()
+        val firstClub = firstDiv?.clubs?.firstOrNull()?.name.orEmpty()
+        _uiState.update {
+            it.copy(
+                wizard = it.wizard.copy(
+                    activeCountryCode = code,
+                    activeDivisionSlug = firstDiv?.slug.orEmpty(),
+                    selectedClubName = firstClub,
+                    warningMessage = null,
+                )
+            )
+        }
+    }
+
+    fun selectWizardDivision(slug: String) {
+        val div = PlayableWorldRegistry.divisionBySlug(slug) ?: return
+        val firstClub = div.clubs.firstOrNull()?.name.orEmpty()
+        _uiState.update {
+            it.copy(
+                wizard = it.wizard.copy(
+                    activeDivisionSlug = slug,
+                    selectedClubName = if (div.clubs.any { c -> c.name == it.wizard.selectedClubName }) it.wizard.selectedClubName else firstClub,
+                    warningMessage = null,
+                )
+            )
+        }
+    }
+
+    fun selectWizardClub(clubName: String) {
+        _uiState.update { it.copy(wizard = it.wizard.copy(selectedClubName = clubName, warningMessage = null)) }
+    }
+
+    fun selectWizardManager(id: String) {
+        _uiState.update {
+            it.copy(
+                wizard = it.wizard.copy(
+                    selectedManagerId = id,
+                    showCreateManagerForm = false,
+                    warningMessage = null,
+                )
+            )
+        }
+    }
+
+    fun toggleWizardCreateManagerForm(show: Boolean) {
+        _uiState.update { it.copy(wizard = it.wizard.copy(showCreateManagerForm = show, warningMessage = null)) }
+    }
+
+    fun updateDraftManager(
+        name: String? = null,
+        nat: String? = null,
+        age: Int? = null,
+        avatar: Int? = null,
+        licence: CoachingLicence? = null,
+        style: ManagerStyle? = null,
+    ) {
+        _uiState.update { s ->
+            val w = s.wizard
+            s.copy(
+                wizard = w.copy(
+                    draftManagerName = name ?: w.draftManagerName,
+                    draftManagerNationality = nat ?: w.draftManagerNationality,
+                    draftManagerAge = age?.coerceIn(24, 80) ?: w.draftManagerAge,
+                    draftManagerAvatar = avatar?.coerceIn(0, 7) ?: w.draftManagerAvatar,
+                    draftManagerLicence = licence ?: w.draftManagerLicence,
+                    draftManagerStyle = style ?: w.draftManagerStyle,
+                    warningMessage = null,
+                )
+            )
+        }
+    }
+
+    fun saveDraftManager() {
+        val w = _uiState.value.wizard
+        val trimmed = w.draftManagerName.trim()
+        if (trimmed.length < 2) {
+            _uiState.update { it.copy(wizard = w.copy(warningMessage = "أدخل اسم المدرب (حرفين على الأقل).")) }
+            return
+        }
+        val profile = ManagerProfile(
+            id = "mgr_${System.currentTimeMillis()}",
+            name = trimmed,
+            nationality = w.draftManagerNationality.trim().ifBlank { "مصر" },
+            age = w.draftManagerAge.coerceIn(24, 80),
+            avatarIndex = w.draftManagerAvatar.coerceIn(0, 7),
+            licence = w.draftManagerLicence,
+            style = w.draftManagerStyle,
+        )
+        viewModelScope.launch(Dispatchers.IO) {
+            profileRepo.saveProfile(profile)
+            val refreshed = profileRepo.listProfiles()
+            _uiState.update {
+                it.copy(
+                    managerProfiles = refreshed,
+                    wizard = it.wizard.copy(
+                        selectedManagerId = profile.id,
+                        showCreateManagerForm = false,
+                        draftManagerName = "",
+                        warningMessage = null,
+                    ),
+                    toastMessage = "تم حفظ ملف المدرب ${profile.name}",
+                )
+            }
+        }
+    }
+
+    fun deleteManagerProfile(profileId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            profileRepo.deleteProfile(profileId)
+            val refreshed = profileRepo.listProfiles()
+            _uiState.update { s ->
+                val nextSelected = if (s.wizard.selectedManagerId == profileId) {
+                    refreshed.firstOrNull()?.id.orEmpty()
+                } else s.wizard.selectedManagerId
+                s.copy(
+                    managerProfiles = refreshed,
+                    wizard = s.wizard.copy(
+                        selectedManagerId = nextSelected,
+                        showCreateManagerForm = refreshed.isEmpty() || s.wizard.showCreateManagerForm,
+                    ),
+                    toastMessage = "تم حذف ملف المدرب",
+                )
+            }
+        }
+    }
+
+    fun startCareerFromWizard() {
+        val s = _uiState.value
+        val w = s.wizard
+        val country = PlayableWorldRegistry.countryByCode(w.activeCountryCode)
+            ?: PlayableWorldRegistry.playableCountries().first()
+        val division = country.divisions.firstOrNull { it.slug == w.activeDivisionSlug }
+            ?: country.divisions.first()
+        val club = division.clubs.firstOrNull { it.name == w.selectedClubName }
+            ?: division.clubs.first()
+        val manager = s.managerProfiles.firstOrNull { it.id == w.selectedManagerId }
+            ?: ManagerProfile(
+                id = "mgr_${System.currentTimeMillis()}",
+                name = w.draftManagerName.trim().ifBlank { "المدرب" },
+                nationality = w.draftManagerNationality.trim().ifBlank { "مصر" },
+                age = w.draftManagerAge.coerceIn(24, 80),
+                avatarIndex = w.draftManagerAvatar.coerceIn(0, 7),
+                licence = w.draftManagerLicence,
+                style = w.draftManagerStyle,
+            )
+
+        matchLoopJob?.cancel()
+        viewModelScope.launch {
+            val targetSlot = _uiState.value.pendingTargetSlot ?: withContext(Dispatchers.IO) { saveRepo.findFirstEmptySlot() }
+            if (targetSlot == null) {
+                _uiState.update {
+                    it.copy(
+                        showSaveSlotsOverlay = true,
+                        toastMessage = "وصلت للحد الأقصى (9 نوادي)! احذف مساحة أولاً.",
+                    )
+                }
+                return@launch
+            }
+            val builtGame = withContext(Dispatchers.Default) {
+                val base = if (club.localClubIndex >= 0 && division.slug == "egy.1") {
+                    GameEngine.newGame(club.localClubIndex).copy(
+                        leagueSlug = division.slug,
+                        leagueName = "${country.nameAr} • ${division.nameAr}",
+                        money = club.budgetMillions,
+                        coachName = manager.name,
+                    )
+                } else {
+                    val starter = GameEngine.newGame(0)
+                    val divClubs = division.clubs
+                    val orderedClubs = listOf(club) + divClubs.filter { it.name != club.name }
+                    val adaptedTeams = starter.teams.mapIndexed { idx, team ->
+                        val seed = orderedClubs.getOrNull(idx)
+                        if (seed != null) {
+                            team.copy(
+                                club = seed.name,
+                                colorHex = seed.colorHex,
+                            )
+                        } else {
+                            team
+                        }
+                    }
+                    starter.copy(
+                        myClubIndex = 0,
+                        teams = adaptedTeams,
+                        leagueSlug = division.slug,
+                        leagueName = "${country.nameAr} • ${division.nameAr}",
+                        money = club.budgetMillions,
+                        coachName = manager.name,
+                        competitions = null,
+                    )
+                }
+                val withComps = CompetitionsEngine.ensureInitial(base)
+                val withPyramid = LeaguePyramidEngine.ensurePyramid(withComps)
+                val withClubMgmt = ClubManagementEngine.ensureInitial(withPyramid)
+                val withEcon = EconomyEngine.ensureEconomyInitialized(withClubMgmt, applyStartingBudget = false)
+                val withLiving = LivingWorldEngine.ensureInitial(withEcon)
+                val withDressing = DressingRoomEngine.ensureInitial(withLiving)
+                val withMedical = MedicalCentreEngine.ensureInitial(withDressing)
+                val withSquadDev = SquadDevelopmentEngine.ensureInitial(withMedical)
+                val withCareerBase = CareerBoardEngine.ensureInitial(withSquadDev)
+                val withCareer = withCareerBase.copy(
+                    careerBoard = withCareerBase.careerBoard?.copy(licence = manager.licence),
+                )
+                val withStats = StatsAwardsEngine.ensureInitial(withCareer)
+                val withPhase3 = CalendarAndDrawsEngine.ensurePhase3State(withStats)
+                val withCal = SeasonCalendarEngine.ensureCalendar(withPhase3)
+                val withPos = PositionSystemEngine.migrateSavePositions(withCal)
+                val priced = ValuationEngine.recalculateSavePricing(withPos)
+                priced.competitions?.continental?.let { ConfederationGuard.verifyContinentalState(it) }
+                priced
+            }
+
+            withContext(Dispatchers.IO) {
+                profileRepo.saveProfile(manager)
+                saveRepo.saveToSlot(builtGame, targetSlot)
+            }
+            val refreshedSlots = withContext(Dispatchers.IO) { saveRepo.listSlots() }
+            val refreshedProfiles = withContext(Dispatchers.IO) { profileRepo.listProfiles() }
+            _uiState.update {
+                it.copy(
+                    currentScreen = AppScreen.HOME,
+                    game = builtGame,
+                    selectedClubIndex = builtGame.myClubIndex,
+                    selectedInboxId = builtGame.inbox.firstOrNull()?.id,
+                    selectedYouthId = builtGame.youthSquad.firstOrNull()?.player?.id,
+                    saveSlots = refreshedSlots,
+                    managerProfiles = refreshedProfiles,
+                    activeSlotIndex = targetSlot,
+                    pendingTargetSlot = null,
+                    wizard = it.wizard.copy(step = 0, warningMessage = null),
+                    toastMessage = "أهلاً كوتش ${manager.name} في ${builtGame.myTeam.club} (مساحة ${targetSlot + 1})!",
+                )
             }
         }
     }
@@ -1922,32 +2385,24 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 return@launch
             }
             saveRepo.setActiveSlotIndex(slotIndex)
-            val migrated = ValuationEngine.recalculateSavePricing(
-                StatsAwardsEngine.ensureInitial(
-                    CareerBoardEngine.ensureInitial(
-                    SquadDevelopmentEngine.ensureInitial(
-                    MedicalCentreEngine.ensureInitial(
-                        DressingRoomEngine.ensureInitial(
-                            LivingWorldEngine.ensureInitial(
-                                EconomyEngine.ensureEconomyInitialized(
-                                    ClubManagementEngine.ensureInitial(
-                                        CompetitionsEngine.ensureInitial(
-                                            GameEngine.ensureSampleOfferIfWindowOpen(
-                                                WorldTransferCatalog.ensureWorldClubs(
-                                                    GameEngine.ensureInitialAcademy(GameEngine.ensureInitialInbox(loaded))
-                                                )
-                                            )
-                                        )
-                                    ),
-                                    applyStartingBudget = false,
-                                )
-                            )
-                        )
-                    )
-                    )
-                    )
-                )
-            )
+            val withInbox = GameEngine.ensureInitialInbox(loaded)
+            val withAcademy = GameEngine.ensureInitialAcademy(withInbox)
+            val withWorld = WorldTransferCatalog.ensureWorldClubs(withAcademy)
+            val withOffers = GameEngine.ensureSampleOfferIfWindowOpen(withWorld)
+            val withComps = CompetitionsEngine.ensureInitial(withOffers)
+            val withClubMgmt = ClubManagementEngine.ensureInitial(withComps)
+            val withEconomy = EconomyEngine.ensureEconomyInitialized(withClubMgmt, applyStartingBudget = false)
+            val withLiving = LivingWorldEngine.ensureInitial(withEconomy)
+            val withDressing = DressingRoomEngine.ensureInitial(withLiving)
+            val withMedical = MedicalCentreEngine.ensureInitial(withDressing)
+            val withSquadDev = SquadDevelopmentEngine.ensureInitial(withMedical)
+            val withCareer = CareerBoardEngine.ensureInitial(withSquadDev)
+            val withStats = StatsAwardsEngine.ensureInitial(withCareer)
+            val withPyramid = LeaguePyramidEngine.ensurePyramid(withStats)
+            val withPhase3 = CalendarAndDrawsEngine.ensurePhase3State(withPyramid)
+            val withSeasonCal = SeasonCalendarEngine.ensureCalendar(withPhase3)
+            val withPositions = PositionSystemEngine.migrateSavePositions(withSeasonCal)
+            val migrated = ValuationEngine.recalculateSavePricing(withPositions)
             saveAsync(migrated, slotIndex)
             _uiState.update {
                 it.copy(
@@ -2231,6 +2686,18 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun openTransfersForGroup(groupAr: String) {
+        _uiState.update {
+            it.copy(
+                currentScreen = AppScreen.TRANSFERS,
+                transfersSubTab = 0,
+                marketSearch = "",
+                marketGroupFilter = groupAr,
+                marketFilters = it.marketFilters.copy(groupFilter = groupAr),
+            )
+        }
+    }
+
     fun trainPlayerIndividually(playerIndex: Int) {
         val game = _uiState.value.game ?: return
         val player = game.myTeam.players.getOrNull(playerIndex) ?: return
@@ -2312,5 +2779,145 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         val (updated, msg) = com.example.data.engine.FitnessFatigueEngine.givePlayerRestDays(game, playerId, days)
         saveAsync(updated)
         _uiState.update { it.copy(game = updated, toastMessage = msg) }
+    }
+
+    // ---- Phase 1 Items #2, #3, #4: Delegation, Opposition Instructions & Match Plans ----
+
+    fun updateDelegation(transform: (DelegationSettings) -> DelegationSettings) {
+        val game = _uiState.value.game ?: return
+        val updated = game.copy(delegation = transform(game.delegation))
+        saveAsync(updated)
+        _uiState.update { it.copy(game = updated) }
+    }
+
+    fun runAssistantDelegationNow() {
+        val game = _uiState.value.game ?: return
+        val (updated, msg) = AssistantAndPlanEngine.applyDelegation(game, game.currentDay, manualTrigger = true)
+        saveAsync(updated)
+        _uiState.update { it.copy(game = updated, toastMessage = msg.ifBlank { null }) }
+    }
+
+    fun toggleOppositionInstruction(
+        targetName: String,
+        posCode: String,
+        clubName: String,
+        field: String,
+    ) {
+        val game = _uiState.value.game ?: return
+        val list = game.oppositionInstructions.toMutableList()
+        val idx = list.indexOfFirst { it.targetPlayerName == targetName }
+        val base = if (idx >= 0) list[idx] else OppositionInstruction(targetName, posCode, clubName)
+        val toggled = when (field) {
+            "tightMarking" -> base.copy(tightMarking = !base.tightMarking)
+            "hardPressing" -> base.copy(hardPressing = !base.hardPressing)
+            else -> base.copy(showWeakFoot = !base.showWeakFoot)
+        }
+        if (idx >= 0) {
+            if (toggled.hasAnyActive) list[idx] = toggled else list.removeAt(idx)
+        } else if (toggled.hasAnyActive) {
+            list.add(toggled)
+        }
+        val updated = game.copy(oppositionInstructions = list)
+        saveAsync(updated)
+        _uiState.update { it.copy(game = updated) }
+    }
+
+    fun autoTargetTopThreeOpponents(clubName: String) {
+        val game = _uiState.value.game ?: return
+        val opp = AssistantAndPlanEngine.nextScheduledOpponent(game) ?: return
+        val top3 = opp.players
+            .filter { it.group != "حارس" }
+            .sortedByDescending { it.rating }
+            .take(3)
+            .map {
+                OppositionInstruction(
+                    targetPlayerName = it.name,
+                    targetPosCode = it.posCode,
+                    targetClubName = clubName,
+                    tightMarking = true,
+                    hardPressing = it.group == "وسط" || it.group == "هجوم",
+                    showWeakFoot = true,
+                )
+            }
+        val updated = game.copy(oppositionInstructions = top3)
+        saveAsync(updated)
+        _uiState.update {
+            it.copy(
+                game = updated,
+                toastMessage = "تم تحديد تعليمات تلقائية لأخطر 3 لاعبين من ${opp.club}",
+            )
+        }
+    }
+
+    fun clearOppositionInstructions() {
+        val game = _uiState.value.game ?: return
+        val updated = game.copy(oppositionInstructions = emptyList())
+        saveAsync(updated)
+        _uiState.update { it.copy(game = updated, toastMessage = "تم مسح تعليمات الخصم") }
+    }
+
+    fun updateMatchPlan(planId: String, transform: (MatchPlanRule) -> MatchPlanRule) {
+        val game = _uiState.value.game ?: return
+        val current = AssistantAndPlanEngine.effectivePlans(game)
+        val updatedPlans = current.map { if (it.id == planId) transform(it) else it }
+        val updated = game.copy(matchPlans = updatedPlans)
+        saveAsync(updated)
+        _uiState.update { it.copy(game = updated) }
+    }
+
+    // ---- Phase 1 Items #5, #6, #8, #9: Vision, Meetings, Permits, Auto-Register, Holiday ----
+
+    fun requestBoardVisionSupport() {
+        val game = _uiState.value.game ?: return
+        val (updated, msg) = ClubVisionAndStaffEngine.requestBoardVisionSupport(game)
+        saveAsync(updated)
+        _uiState.update { it.copy(game = updated, toastMessage = msg) }
+    }
+
+    fun conveneStaffMeeting() {
+        val game = _uiState.value.game ?: return
+        val (updated, msg) = ClubVisionAndStaffEngine.conveneStaffMeeting(game)
+        saveAsync(updated)
+        _uiState.update { it.copy(game = updated, toastMessage = msg) }
+    }
+
+    fun resolveStaffRecommendation(recId: String, accept: Boolean) {
+        val game = _uiState.value.game ?: return
+        val (updated, msg) = ClubVisionAndStaffEngine.resolveRecommendation(game, recId, accept)
+        saveAsync(updated)
+        _uiState.update { it.copy(game = updated, toastMessage = msg) }
+    }
+
+    fun autoFillCompRegistration(competitionKey: String) {
+        val game = _uiState.value.game ?: return
+        val (updated, msg) = LoanAndRegistrationEngine.autoFillRegistration(game, competitionKey)
+        saveAsync(updated)
+        _uiState.update { it.copy(game = updated, toastMessage = msg) }
+    }
+
+    fun applyForWorkPermit(playerId: String) {
+        val game = _uiState.value.game ?: return
+        val (updated, msg) = LoanAndRegistrationEngine.applyForWorkPermit(game, playerId)
+        saveAsync(updated)
+        _uiState.update { it.copy(game = updated, toastMessage = msg) }
+    }
+
+    fun runHolidayMode(config: HolidayConfig) {
+        val game = _uiState.value.game ?: return
+        val (updated, report) = HolidayModeEngine.runHoliday(game, config)
+        saveAsync(updated)
+        _uiState.update {
+            it.copy(
+                game = updated,
+                toastMessage = "انتهت الإجازة (${report.daysSkipped} يوم): ${report.stopReason}",
+            )
+        }
+    }
+
+    fun updateHolidayConfig(config: HolidayConfig) {
+        val game = _uiState.value.game ?: return
+        val updated = game.copy(holidayConfig = config)
+        saveAsync(updated)
+        _uiState.update { it.copy(game = updated) }
     }
 }

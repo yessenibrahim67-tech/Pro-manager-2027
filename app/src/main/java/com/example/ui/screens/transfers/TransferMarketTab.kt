@@ -472,7 +472,7 @@ fun TransferMarketTab(
                     ) {
                         Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
                             Text(
-                                text = if (compareSlotB != null) "مقارنة (2/2) ✓" else "مقارنة: ${compareSlotA!!.listing.player.name.take(10)}...",
+                                text = if (compareSlotB != null) "مقارنة (2/2) ✓" else "مقارنة: ${compareSlotA?.listing?.player?.name.orEmpty().take(10)}...",
                                 fontSize = 11.sp,
                                 color = BroadcastCyan,
                             )
@@ -628,9 +628,11 @@ fun TransferMarketTab(
         )
     }
 
-    if (showCompareDialog && compareSlotA != null && compareSlotB != null) {
-        val a = compareSlotA!!
-        val b = compareSlotB!!
+    val slotA = compareSlotA
+    val slotB = compareSlotB
+    if (showCompareDialog && slotA != null && slotB != null) {
+        val a = slotA
+        val b = slotB
         AlertDialog(
             onDismissRequest = { showCompareDialog = false },
             containerColor = MidnightPitch,

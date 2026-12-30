@@ -106,10 +106,12 @@ import com.example.ui.screens.NationalTeamProfileScreen
 import com.example.ui.screens.PlayerProfileScreen
 import com.example.ui.screens.PlayersListScreen
 import com.example.ui.screens.SaveSlotsOverlay
+import com.example.ui.screens.SquadPlannerScreen
 import com.example.ui.screens.SquadScreen
 import com.example.ui.screens.StandingsScreen
 import com.example.ui.screens.TransfersScreen
 import com.example.ui.screens.YouthAcademyScreen
+import com.example.ui.screens.start.StartFlowScreen
 import androidx.compose.material.icons.filled.Search
 import com.example.ui.theme.CardStroke
 import com.example.ui.theme.CardSurface
@@ -152,8 +154,9 @@ fun ProManagerApp(vm: GameViewModel = viewModel()) {
     }
 
     val canInterceptBack = uiState.showSaveSlotsOverlay ||
-        (uiState.currentScreen != AppScreen.HOME &&
-            !(uiState.currentScreen == AppScreen.CLUB_SELECT && uiState.game == null))
+        (uiState.currentScreen == AppScreen.START_MENU && uiState.wizard.step > 0) ||
+        (uiState.currentScreen == AppScreen.CLUB_SELECT) ||
+        (uiState.currentScreen != AppScreen.HOME && uiState.currentScreen != AppScreen.START_MENU)
     BackHandler(enabled = canInterceptBack) {
         vm.handleBack()
     }
@@ -169,7 +172,37 @@ fun ProManagerApp(vm: GameViewModel = viewModel()) {
             uiState.liveMatch?.phase in listOf(MatchPhase.FIRST_HALF, MatchPhase.SECOND_HALF, MatchPhase.HALFTIME)
 
         val liveMatch = uiState.liveMatch
-        if (uiState.currentScreen == AppScreen.CLUB_SELECT || activeGame == null) {
+        val lastCareerMeta = remember(uiState.saveSlots) {
+            uiState.saveSlots.maxByOrNull { it.lastSavedAt }
+        }
+        if (uiState.currentScreen == AppScreen.START_MENU ||
+            (uiState.currentScreen != AppScreen.CLUB_SELECT && activeGame == null)
+        ) {
+            StartFlowScreen(
+                wizard = uiState.wizard,
+                lastCareerMeta = lastCareerMeta,
+                slotsCount = uiState.saveSlots.size,
+                managerProfiles = uiState.managerProfiles,
+                onContinueLastCareer = vm::continueLastCareer,
+                onOpenLoadGame = vm::openSaveSlots,
+                onOpenNewGameWizard = vm::openNewGameWizard,
+                onOpenLiveApiPicker = vm::openLiveApiPicker,
+                onWizardBack = vm::wizardBack,
+                onWizardNext = vm::wizardNext,
+                onToggleCountry = vm::toggleWizardCountry,
+                onCountrySearchChange = vm::setWizardCountrySearch,
+                onContinentFilterChange = vm::setWizardContinentFilter,
+                onSelectActiveCountry = vm::selectWizardActiveCountry,
+                onSelectDivision = vm::selectWizardDivision,
+                onSelectClub = vm::selectWizardClub,
+                onSelectManager = vm::selectWizardManager,
+                onToggleCreateManagerForm = vm::toggleWizardCreateManagerForm,
+                onDraftManagerChange = vm::updateDraftManager,
+                onSaveDraftManager = vm::saveDraftManager,
+                onDeleteManagerProfile = vm::deleteManagerProfile,
+                onStartCareerFromWizard = vm::startCareerFromWizard,
+            )
+        } else if (uiState.currentScreen == AppScreen.CLUB_SELECT) {
             ClubSelectScreen(
                 selectedIndex = uiState.selectedClubIndex,
                 savedGame = activeGame,
@@ -199,7 +232,7 @@ fun ProManagerApp(vm: GameViewModel = viewModel()) {
                 onOpenLoadSlots = vm::openSaveSlots,
                 onStartNewClubClick = { vm.openNewClubPicker() },
             )
-        } else if (inActiveLiveMatch && liveMatch != null) {
+        } else if (inActiveLiveMatch && liveMatch != null && activeGame != null) {
             MatchScreen(
                 session = liveMatch,
                 myPlayers = activeGame.myTeam.players,
@@ -232,7 +265,7 @@ fun ProManagerApp(vm: GameViewModel = viewModel()) {
                 onPreMatchTalk = vm::applyPreMatchTeamTalk,
                 onAnswerPrePress = vm::answerPreMatchPressQuestion,
             )
-        } else {
+        } else if (activeGame != null) {
             // Persistent Manager Shell (Landscape RTL: Side Nav Rail on RIGHT + Top Status Bar + Main Content)
             Box(modifier = Modifier.fillMaxSize()) {
                 AtmosphericBackdrop(
@@ -242,6 +275,7 @@ fun ProManagerApp(vm: GameViewModel = viewModel()) {
                 )
 
                 var showMoreDialog by remember { mutableStateOf(false) }
+                var showHolidayDialog by remember { mutableStateOf(false) }
 
                 BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                     val isPhone = maxWidth < 600.dp
@@ -258,11 +292,12 @@ fun ProManagerApp(vm: GameViewModel = viewModel()) {
 
                             // Phase 1: Compact sub-section switcher under the 6 main sections
                             when (uiState.currentScreen) {
-                                AppScreen.SQUAD, AppScreen.PLAYERS, AppScreen.YOUTH -> SectionSubNavBar(
+                                AppScreen.SQUAD, AppScreen.PLAYERS, AppScreen.YOUTH, AppScreen.SQUAD_PLANNER -> SectionSubNavBar(
                                     items = listOf(
                                         Triple("التكتيك", AppScreen.SQUAD, "subtab_squad"),
                                         Triple("اللاعبون", AppScreen.PLAYERS, "subtab_players"),
                                         Triple("الناشئون (${activeGame.youthSquad.size})", AppScreen.YOUTH, "subtab_youth"),
+                                        Triple("مخطط التشكيلة", AppScreen.SQUAD_PLANNER, "subtab_squad_planner"),
                                     ),
                                     current = uiState.currentScreen,
                                     onSelect = vm::navigateTo,
@@ -297,6 +332,7 @@ fun ProManagerApp(vm: GameViewModel = viewModel()) {
                                 modifier = Modifier.weight(1f),
                             ) { screen ->
                                 when (screen) {
+                                    AppScreen.START_MENU -> Unit
                                     AppScreen.HOME -> HomeScreen(
                                         game = activeGame,
                                         onContinue = vm::continueGame,
@@ -313,6 +349,7 @@ fun ProManagerApp(vm: GameViewModel = viewModel()) {
                                         onOpenClubProfile = vm::openClubProfile,
                                         onOpenCompetitionProfile = vm::openCompetitionProfile,
                                         onOpenMyPlayer = vm::openPlayerProfile,
+                                        onOpenHolidayMode = { showHolidayDialog = true },
                                     )
                                     AppScreen.INBOX -> InboxScreen(
                                         game = activeGame,
@@ -342,6 +379,10 @@ fun ProManagerApp(vm: GameViewModel = viewModel()) {
                                         onAutoPickBalanced = vm::autoPickBalancedLineup,
                                         onSetPlayerTrainingIntensity = vm::setPlayerTrainingIntensity,
                                         onGivePlayerRestDays = vm::givePlayerRestDays,
+                                        onToggleOppInstruction = vm::toggleOppositionInstruction,
+                                        onAutoTargetTopThreeOpp = vm::autoTargetTopThreeOpponents,
+                                        onClearOppInstructions = vm::clearOppositionInstructions,
+                                        onUpdateMatchPlan = vm::updateMatchPlan,
                                     )
                                     AppScreen.PLAYERS -> PlayersListScreen(
                                         game = activeGame,
@@ -391,6 +432,12 @@ fun ProManagerApp(vm: GameViewModel = viewModel()) {
                                         onRecallLoan = vm::recallLoanedPlayer,
                                         onOpenPlayerProfile = vm::openPlayerProfile,
                                         onPlayYouthMatch = vm::runYouthReserveMatchNow,
+                                    )
+                                    AppScreen.SQUAD_PLANNER -> SquadPlannerScreen(
+                                        game = activeGame,
+                                        onOpenPlayerProfile = vm::openPlayerProfile,
+                                        onSearchMarketForGroup = vm::openTransfersForGroup,
+                                        onOpenYouthAcademy = { vm.navigateTo(AppScreen.YOUTH) },
                                     )
                                     AppScreen.TRANSFERS -> TransfersScreen(
                                         game = activeGame,
@@ -443,6 +490,8 @@ fun ProManagerApp(vm: GameViewModel = viewModel()) {
                                         onRevealAllDraw = { vm.revealNextDrawPair(true) },
                                         onCloseDraw = vm::closeAnimatedDraw,
                                         onToggleRegistration = vm::toggleCompRegistration,
+                                        onAutoFillRegistration = vm::autoFillCompRegistration,
+                                        onApplyWorkPermit = vm::applyForWorkPermit,
                                         onPostponeCalendarMatch = vm::postponeCalendarMatch,
                                     )
                                     AppScreen.CLUB_HUB -> ClubHubScreen(
@@ -475,6 +524,11 @@ fun ProManagerApp(vm: GameViewModel = viewModel()) {
                                         onAcceptJobWithInterview = vm::acceptJobWithInterview,
                                         onUpgradeManagerLicence = vm::upgradeManagerLicence,
                                         onAcceptNationalJob = vm::acceptNationalJob,
+                                        onUpdateDelegation = vm::updateDelegation,
+                                        onRunAssistantNow = vm::runAssistantDelegationNow,
+                                        onRequestVisionSupport = vm::requestBoardVisionSupport,
+                                        onConveneStaffMeeting = vm::conveneStaffMeeting,
+                                        onResolveStaffRecommendation = vm::resolveStaffRecommendation,
                                     )
                                     AppScreen.STANDINGS -> StandingsScreen(
                                         game = activeGame,
@@ -563,6 +617,7 @@ fun ProManagerApp(vm: GameViewModel = viewModel()) {
                                                 slotsCount = uiState.saveSlots.size,
                                                 onOpenLoadSlots = vm::openSaveSlots,
                                                 onOpenClubHub = { vm.navigateTo(AppScreen.CLUB_HUB) },
+                                                onOpenHolidayMode = { showHolidayDialog = true },
                                             )
                                         }
                                     }
@@ -614,6 +669,13 @@ fun ProManagerApp(vm: GameViewModel = viewModel()) {
                                 vm.openNewClubPicker()
                             },
                             onDismiss = { showMoreDialog = false },
+                        )
+                    }
+                    if (showHolidayDialog) {
+                        com.example.ui.screens.HolidayModeDialog(
+                            game = activeGame,
+                            onRunHoliday = { cfg -> vm.runHolidayMode(cfg) },
+                            onDismiss = { showHolidayDialog = false },
                         )
                     }
                 }
@@ -718,7 +780,7 @@ private fun ManagerNavRail(
             )
             NavRailItem(
                 label = "الفريق",
-                selected = currentScreen in listOf(AppScreen.SQUAD, AppScreen.PLAYERS, AppScreen.PLAYER_PROFILE, AppScreen.YOUTH),
+                selected = currentScreen in listOf(AppScreen.SQUAD, AppScreen.PLAYERS, AppScreen.PLAYER_PROFILE, AppScreen.YOUTH, AppScreen.SQUAD_PLANNER),
                 selectedIcon = Icons.Filled.Groups,
                 unselectedIcon = Icons.Outlined.Groups,
                 badgeCount = game.readyToPromoteCount,
@@ -934,7 +996,7 @@ private fun PhoneBottomNavBar(
     onOpenMore: () -> Unit,
 ) {
     val moreActive = currentScreen in listOf(
-        AppScreen.MATCH, AppScreen.PLAYERS, AppScreen.PLAYER_PROFILE, AppScreen.YOUTH,
+        AppScreen.MATCH, AppScreen.PLAYERS, AppScreen.PLAYER_PROFILE, AppScreen.YOUTH, AppScreen.SQUAD_PLANNER,
         AppScreen.CLUB_HUB, AppScreen.INBOX, AppScreen.GLOBAL_SEARCH, AppScreen.CLUB_PROFILE,
         AppScreen.COMPETITION_PROFILE, AppScreen.NATIONAL_TEAM_PROFILE,
     )
@@ -1060,6 +1122,7 @@ private fun PhoneMoreMenuDialog(
                 MoreMenuRow("المباريات", Icons.Filled.SportsSoccer, "more_match") { onNavigate(AppScreen.MATCH) }
                 MoreMenuRow("اللاعبون", Icons.Filled.Groups, "more_players") { onNavigate(AppScreen.PLAYERS) }
                 MoreMenuRow("الناشئون (${game.youthSquad.size})", Icons.Filled.School, "more_youth") { onNavigate(AppScreen.YOUTH) }
+                MoreMenuRow("مخطط التشكيلة", Icons.Filled.Groups, "more_squad_planner") { onNavigate(AppScreen.SQUAD_PLANNER) }
                 MoreMenuRow("إدارة النادي", Icons.Filled.AccountBalance, "more_club_hub") { onNavigate(AppScreen.CLUB_HUB) }
                 MoreMenuRow(
                     if (game.unreadInboxCount > 0) "البريد (${game.unreadInboxCount})" else "البريد",

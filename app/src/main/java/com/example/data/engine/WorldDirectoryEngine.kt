@@ -606,7 +606,10 @@ object WorldDirectoryEngine {
                     subtitle = "دور: $stageText",
                     rules = listOf("خروج المغلوب من مباراة واحدة", "وقت إضافي وركلات ترجيح عند التعادل", "جوائز مالية تصاعدية لكل دور"),
                     table = emptyList(),
-                    bracketRounds = cup.fixtures.map { "${it.homeName} ${it.homeGoals ?: "-"} - ${it.awayGoals ?: "-"} ${it.awayName}" to it.roundName },
+                    bracketRounds = cup.fixtures.map { fx ->
+                        val label = if (fx.played) "${fx.homeName} ${fx.homeGoals} - ${fx.awayGoals} ${fx.awayName}" else "${fx.homeName} - ${fx.awayName}"
+                        label to fx.roundName
+                    },
                     fixtures = cup.fixtures.map { "${it.roundName}: ${it.homeName} ضد ${it.awayName}" },
                     leaders = emptyList(),
                     pastWinners = state.history.map { "موسم ${it.season}: بطل الدوري ${it.champion}" }.ifEmpty { listOf("تُسجّل الألقاب بنهاية كل موسم") },
@@ -623,7 +626,7 @@ object WorldDirectoryEngine {
                     subtitle = if (sc.played) "انتهت" else "قادمة",
                     rules = listOf("مباراة فاصلة بين البطل ووصيف/بطل الكأس", "جائزة مالية فورية ورفع سمعة النادي"),
                     table = emptyList(),
-                    bracketRounds = listOf("${sc.homeName} ${sc.homeGoals ?: "-"} - ${sc.awayGoals ?: "-"} ${sc.awayName}" to "النهائي"),
+                    bracketRounds = listOf((if (sc.played) "${sc.homeName} ${sc.homeGoals} - ${sc.awayGoals} ${sc.awayName}" else "${sc.homeName} - ${sc.awayName}") to "النهائي"),
                     fixtures = listOf("${sc.homeName} ضد ${sc.awayName}"),
                     leaders = emptyList(),
                     pastWinners = listOf("سجل الأبطال يُحدّث مع كل موسم"),
